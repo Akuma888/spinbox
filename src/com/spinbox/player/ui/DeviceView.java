@@ -141,7 +141,7 @@ public final class DeviceView extends View {
             int lcdBottom = (int) Math.min(wheelTop - 20, 12 + (lw - 20) * 0.95f);
             lcd.set(10, 12, lw - 10, lcdBottom);
         } else { // landscape: LCD left, wheel right
-            wR = (int) Math.min(lh / 2f - 16, lw * 0.22f);
+            wR = (int) Math.min(lh / 2f - 16, lw * 0.19f); // a wider screen panel on tablets
             wheelSize = 2 * wR + 2;
             wheelTop = (lh - wheelSize) / 2;
             wheelLeft = lw - 18 - wheelSize;
