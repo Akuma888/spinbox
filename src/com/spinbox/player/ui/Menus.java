@@ -31,6 +31,7 @@ public final class Menus {
             add(new Item("Music").arrow().onSelect(() -> ctl.push(music(ctl))));
             if (ctl.player.hasQueue()) add(new Item("Now Playing").arrow().onSelect(ctl::showNowPlaying));
             add(new Item("Shuffle Songs").onSelect(ctl::shuffleAll));
+            add(new Item("Downloads").arrow().onSelect(() -> ctl.push(new DownloadsScreen(ctl))));
             add(new Item("Games").arrow().onSelect(() -> ctl.push(games(ctl))));
             add(new Item("Settings").arrow().onSelect(() -> ctl.push(settings(ctl))));
             add(new Item("About").arrow().onSelect(() -> ctl.push(about(ctl))));
@@ -106,7 +107,8 @@ public final class Menus {
                     @SuppressWarnings("unchecked") PlexLibrary.Page<Album> first = (PlexLibrary.Page<Album>) r[0];
                     @SuppressWarnings("unchecked") List<Object[]> letters = (List<Object[]>) r[1];
                     return new PagedListScreen<Album>(ctl, "Albums", first, letters, lib::albums,
-                            a -> a.title, true, (list, i, a) -> ctl.push(album(ctl, lib, a)), null);
+                            a -> a.title, true, (list, i, a) -> ctl.push(album(ctl, lib, a)),
+                            (list, i, a) -> ctl.push(albumOptions(ctl, lib, a)));
                 });
     }
 
@@ -130,7 +132,8 @@ public final class Menus {
             ListScreen s = new ListScreen(ctl, "Playlists");
             for (Artist p : pls)
                 s.add(new Item(p.title).arrow().onSelect(() -> ctl.push(new LoadingScreen(ctl, p.title, "LOADING",
-                        () -> lib.playlistTracks(p.ratingKey), (List<Track> l) -> songs(ctl, lib, p.title, l)))));
+                        () -> lib.playlistTracks(p.ratingKey), (List<Track> l) -> songs(ctl, lib, p.title, l))))
+                        .onHold(() -> ctl.push(downloadOptions(ctl, p.title, () -> lib.playlistTracks(p.ratingKey)))));
             return s;
         });
     }
@@ -151,14 +154,16 @@ public final class Menus {
                     () -> lib.artistTracks(a.ratingKey), (List<Track> l) -> songs(ctl, lib, a.title, l)))));
             for (Album al : albums)
                 s.add(new Item(al.title).right(() -> al.year > 0 ? String.valueOf(al.year) : "").arrow()
-                        .onSelect(() -> ctl.push(album(ctl, lib, al))));
+                        .onSelect(() -> ctl.push(album(ctl, lib, al)))
+                        .onHold(() -> ctl.push(albumOptions(ctl, lib, al))));
             return s;
         });
     }
 
     static Screen albumList(Controller ctl, PlexLibrary lib, String title, List<Album> albums) {
         ListScreen s = new ListScreen(ctl, title);
-        for (Album al : albums) s.add(new Item(al.title).arrow().onSelect(() -> ctl.push(album(ctl, lib, al))));
+        for (Album al : albums) s.add(new Item(al.title).arrow().onSelect(() -> ctl.push(album(ctl, lib, al)))
+                .onHold(() -> ctl.push(albumOptions(ctl, lib, al))));
         return s;
     }
 
@@ -185,19 +190,109 @@ public final class Menus {
         ListScreen s = new ListScreen(ctl, t.title)
                 .add(new Item("Play Next").onSelect(() -> { p.playNext(t); ctl.pop(); ctl.toast("PLAYING NEXT"); }))
                 .add(new Item("Add to Queue").onSelect(() -> { p.addToQueue(t); ctl.pop(); ctl.toast("ADDED TO QUEUE"); }));
-        if (t.albumKey != null) {
+        if (ctl.downloads.isPinned(t))
+            s.add(new Item("Remove Download").onSelect(() -> { ctl.downloads.remove(t); ctl.pop(); ctl.toast("REMOVED"); }));
+        else
+            s.add(new Item("Download").onSelect(() -> {
+                ctl.downloads.download(java.util.Collections.singletonList(t), true);
+                ctl.pop();
+                ctl.toast("DOWNLOADING");
+            }));
+        if (t.albumKey != null && lib != null) {
             Album al = new Album();
             al.ratingKey = t.albumKey;
             al.title = t.album;
             s.add(new Item("Go to Album").arrow().onSelect(() -> { ctl.pop(); ctl.push(album(ctl, lib, al)); }));
         }
-        if (t.artistKey != null) {
+        if (t.artistKey != null && lib != null) {
             Artist a = new Artist();
             a.ratingKey = t.artistKey;
             a.title = t.artist;
             s.add(new Item("Go to Artist").arrow().onSelect(() -> { ctl.pop(); ctl.push(artist(ctl, lib, a)); }));
         }
         return s.add(new Item("Cancel").onSelect(ctl::pop));
+    }
+
+    // ---- downloads ----
+
+    static Screen albumOptions(Controller ctl, PlexLibrary lib, Album al) {
+        return downloadOptions(ctl, al.title, () -> lib.albumTracks(al.ratingKey));
+    }
+
+    /** Hold-Select options for an album or playlist: download it (kept until removed) or remove it. */
+    static Screen downloadOptions(Controller ctl, String title, java.util.concurrent.Callable<List<Track>> tracks) {
+        return new ListScreen(ctl, title)
+                .add(new Item("Download").onSelect(() -> ctl.replace(new LoadingScreen(ctl, title, "LOADING", tracks, (List<Track> l) -> {
+                    int n = ctl.downloads.download(l, true);
+                    ctl.toast(n == 0 ? "ALREADY DOWNLOADED" : "DOWNLOADING " + n + " SONGS");
+                    return null;
+                }))))
+                .add(new Item("Remove Download").onSelect(() -> ctl.replace(new LoadingScreen(ctl, title, "LOADING", tracks, (List<Track> l) -> {
+                    for (Track t : l) ctl.downloads.remove(t);
+                    ctl.toast("REMOVED");
+                    return null;
+                }))))
+                .add(new Item("Cancel").onSelect(ctl::pop));
+    }
+
+    /** Main Menu > Downloads: what's on the phone, plus storage and the download queue. */
+    public static final class DownloadsScreen extends ListScreen {
+        public DownloadsScreen(Controller ctl) { super(ctl, "Downloads"); }
+
+        @Override
+        public void onShown() {
+            String keep = selectedLabel();
+            items.clear();
+            com.spinbox.player.play.Downloads d = ctl.downloads;
+            List<Track> mine = d.tracks(true), all = d.tracks(false);
+            add(new Item("Songs").right(() -> String.valueOf(d.count(true))).arrow()
+                    .onSelect(() -> ctl.push(songs(ctl, ctl.library(), "Downloads", mine))));
+            add(new Item("Albums").right(() -> String.valueOf(albumsOf(mine).size())).arrow()
+                    .onSelect(() -> ctl.push(downloadedAlbums(ctl, "Albums", mine))));
+            if (d.count(false) > 0)
+                add(new Item("Auto-Cached").right(() -> String.valueOf(d.count(false))).arrow()
+                        .onSelect(() -> ctl.push(songs(ctl, ctl.library(), "Auto-Cached", cachedOnly(d)))));
+            add(new Item("Shuffle Downloads").onSelect(() -> {
+                List<Track> l = new java.util.ArrayList<>(all);
+                if (l.isEmpty()) { ctl.toast("NOTHING DOWNLOADED"); return; }
+                java.util.Collections.shuffle(l);
+                ctl.playList(l, 0);
+            }));
+            add(new Item("Queue").right(() -> d.queued() == 0 ? "DONE" : d.queued() + " LEFT"));
+            add(new Item("Storage").right(() -> com.spinbox.player.play.Downloads.size(d.bytes(true) + d.bytes(false))));
+            add(new Item("Delete All").arrow().onSelect(() -> ctl.push(new ListScreen(ctl, "Delete All?")
+                    .add(new Item("No").onSelect(ctl::pop))
+                    .add(new Item("Yes, Delete All").onSelect(() -> { d.removeAll(); ctl.pop(); ctl.toast("DELETED"); })))));
+            reselect(keep);
+        }
+
+        @Override public boolean animating(long now) { return ctl.downloads.queued() > 0 || super.animating(now); }
+    }
+
+    private static List<Track> cachedOnly(com.spinbox.player.play.Downloads d) {
+        List<Track> out = new java.util.ArrayList<>();
+        for (Track t : d.tracks(false)) if (!d.isPinned(t)) out.add(t);
+        return out;
+    }
+
+    private static java.util.LinkedHashMap<String, List<Track>> albumsOf(List<Track> tracks) {
+        java.util.LinkedHashMap<String, List<Track>> m = new java.util.LinkedHashMap<>();
+        for (Track t : tracks) {
+            String k = t.album + " - " + t.artist;
+            List<Track> l = m.get(k);
+            if (l == null) m.put(k, l = new java.util.ArrayList<>());
+            l.add(t);
+        }
+        return m;
+    }
+
+    static Screen downloadedAlbums(Controller ctl, String title, List<Track> tracks) {
+        ListScreen s = new ListScreen(ctl, title);
+        for (java.util.Map.Entry<String, List<Track>> e : albumsOf(tracks).entrySet())
+            s.add(new Item(e.getKey()).arrow().onSelect(() -> ctl.push(songs(ctl, ctl.library(), e.getKey(), e.getValue()))));
+        if (s.size() == 0) return new MessageScreen(ctl, title, "Nothing downloaded yet.", "",
+                "Hold Select on an album, playlist or song to download it.");
+        return s;
     }
 
     static Screen upNext(Controller ctl) {
@@ -238,6 +333,21 @@ public final class Menus {
                     final int[] opts = {0, 15, 30, 45, 60, -1};
                     ctl.sleepOpt = (ctl.sleepOpt + 1) % opts.length;
                     ctl.player.setSleep(opts[ctl.sleepOpt]);
+                }))
+                .add(new Item("Offline Only").right(() -> ctl.player.offlineOnly ? "ON" : "OFF").onSelect(() -> {
+                    ctl.player.offlineOnly = !ctl.player.offlineOnly;
+                    ctl.savePrefs();
+                }))
+                .add(new Item("Auto-Cache").right(() -> ctl.autoCacheGb == 0 ? "OFF" : ctl.autoCacheGb + " GB").onSelect(() -> {
+                    final int[] gb = {0, 2, 5, 10};
+                    int i = 0;
+                    while (i < gb.length && gb[i] != ctl.autoCacheGb) i++;
+                    ctl.autoCacheGb = gb[(i + 1) % gb.length];
+                    ctl.savePrefs();
+                }))
+                .add(new Item("Download on Cell").right(() -> ctl.downloads.cellularOk ? "ON" : "OFF").onSelect(() -> {
+                    ctl.downloads.cellularOk = !ctl.downloads.cellularOk;
+                    ctl.savePrefs();
                 }))
                 .add(new Item("Wi-Fi Quality").right(() -> kbpsLabel(ctl.player.wifiKbps)).onSelect(() -> {
                     ctl.player.wifiKbps = nextKbps(ctl.player.wifiKbps);

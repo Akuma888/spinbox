@@ -40,6 +40,8 @@ public final class Controller {
     private final SharedPreferences prefs;
     public final String versionName;
     public final Player player;
+    public final com.spinbox.player.play.Downloads downloads;
+    public int autoCacheGb;
     public final Haptics haptics;
     public final ClickSound sound;
 
@@ -69,6 +71,8 @@ public final class Controller {
         this.view = view;
         player = Player.get(act);
         player.setLibrarySource(this::library);
+        downloads = com.spinbox.player.play.Downloads.get(act);
+        downloads.setLibrarySource(this::library);
         haptics = new Haptics(act, view);
         sound = new ClickSound(act);
         String vn = "?";
@@ -85,6 +89,10 @@ public final class Controller {
         colorArt = prefs.getBoolean("colorArt", true);
         player.wifiKbps = prefs.getInt("wifiKbps", 0);
         player.cellKbps = prefs.getInt("cellKbps", 192);
+        autoCacheGb = prefs.getInt("autoCacheGb", 0);
+        downloads.autoCap = autoCacheGb * (1L << 30);
+        downloads.cellularOk = prefs.getBoolean("dlCell", false);
+        player.offlineOnly = prefs.getBoolean("offlineOnly", false);
         ticksPerTurn = prefs.getInt("tpt", 24);
         stack.add(new Menus.MainMenu(this));
         top().onShown();
@@ -95,7 +103,11 @@ public final class Controller {
     public void savePrefs() {
         prefs.edit().putInt("theme", Theme.indexOf(theme)).putInt("haptics", haptics.level)
                 .putBoolean("click", clickOn).putBoolean("accel", accel).putBoolean("gameSounds", gameSounds).putBoolean("colorArt", colorArt).putInt("wifiKbps", player.wifiKbps).putInt("cellKbps", player.cellKbps)
+                .putInt("autoCacheGb", autoCacheGb).putBoolean("dlCell", downloads.cellularOk)
+                .putBoolean("offlineOnly", player.offlineOnly)
                 .putInt("tpt", ticksPerTurn).apply();
+        downloads.autoCap = autoCacheGb * (1L << 30);
+        downloads.trim();
     }
 
     public void cycleTheme() {
@@ -265,6 +277,14 @@ public final class Controller {
 
     /** Shuffle Songs: the whole library as a shuffled server play queue. */
     public void shuffleAll() {
+        if (player.offlineOnly) { // offline: shuffle what's on the phone
+            List<Track> all = downloads.tracks(false);
+            if (all.isEmpty()) { push(new MessageScreen(this, "Shuffle Songs", "Nothing downloaded yet.")); return; }
+            Collections.shuffle(all);
+            player.play(all, 0);
+            showNowPlaying();
+            return;
+        }
         PlexLibrary lib = library();
         if (lib == null) { push(Menus.needPlex(this)); return; }
         push(new LoadingScreen(this, "Shuffle Songs", "SHUFFLING", () -> lib.libraryQueue(true, null), (PlexLibrary.Queue q) -> {

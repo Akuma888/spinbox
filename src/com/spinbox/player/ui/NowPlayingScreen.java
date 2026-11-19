@@ -99,7 +99,7 @@ public final class NowPlayingScreen extends Screen {
 
         String count = (p.index() + 1) + " OF " + p.size();
         g.text(count, 3, 1, t.lcdDim);
-        String flags = p.isBuffering() ? "LOADING" : (p.shuffle ? "SHUF" : "") + (p.repeat == 1 ? " RPT" : p.repeat == 2 ? " RPT1" : "");
+        String flags = p.isBuffering() ? "LOADING" : (p.curLocal ? "LOCAL " : "") + (p.shuffle ? "SHUF" : "") + (p.repeat == 1 ? " RPT" : p.repeat == 2 ? " RPT1" : "");
         if (!p.sleepLabel().isEmpty() && !p.isBuffering()) flags += " ZZ" + p.sleepLabel();
         flags = flags.trim();
         if (!flags.isEmpty()) g.text(flags, g.w - 3 - g.textW(flags), 1, t.lcdDim);

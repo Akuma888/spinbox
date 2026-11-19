@@ -332,9 +332,19 @@ Roughly **6–8k lines of Java** plus asset scripts. Each milestone ends with an
     - Waves add splitters, shielded and zig-zag invaders, and a boss arrives every fifth wave.
     - The BPM-paced waves idea isn't built; the pace is fixed.
   - **Fixed:** the font had `<` and `>` swapped, which also affected Search and the Shuffle/Repeat modes.
+- **Non-Latin titles (v0.7.1):** Japanese, Chinese, Greek, Cyrillic and similar names are drawn in the phone's font at full screen resolution, instead of showing "?".
+- **M6 is done (v0.8.0): offline.**
+  - **Downloading:** hold Select on an album, playlist or song and choose Download. The original files are saved in the app's private storage; tested with an 11-track FLAC album, 351 MB.
+  - **Playback:** a downloaded song plays from the phone, and Now Playing shows LOCAL.
+  - **Downloads menu** (Main Menu): Songs, Albums, Auto-Cached, Shuffle Downloads, queue status, storage used, and Delete All.
+  - **Settings:**
+    - **Offline Only** plays only downloaded songs, and Shuffle Songs shuffles the downloads.
+    - **Auto-Cache** (Off / 2 / 5 / 10 GB) keeps songs you've played past halfway, dropping the oldest once it goes over the size.
+    - **Download on Cell** is off by default, so downloads wait for Wi-Fi.
+  - **Plays made offline:** play counts that can't reach Plex are saved and sent with the next report that gets through.
+  - **Not tested yet:** Offline Only, Auto-Cache, and sending saved play counts.
 - **Still open:**
   - The tablet hasn't been tried.
-  - **M6 (optional):** offline downloads.
   - **M7 (optional):** Shield TV mode.
 
 M0–M4 is the core app. M0 is deliberately first so you can judge the wheel feel before any Plex work.

@@ -2,7 +2,10 @@
 
 An original click wheel music player for Plex, for the phone and tablet. The full plan is in [PLAN.md](PLAN.md).
 
-**Current state: M0–M5 + M8 (v0.7.0)**
+**Current state: M0–M6 + M8 (v0.8.0)**
+- **Offline (M6):** hold Select on an album, playlist or song and choose Download, or use the Downloads menu.
+  - Auto-Cache keeps what you play.
+  - Offline Only plays just what's on the phone.
 - **Games:** Ring Breaker, Stack Drop, Name That Track (clips from your library) and Orbit Defense.
 - **Settings:**
   - Streaming quality for Wi-Fi and cellular (Original / 320 / 192 / 128K MP3)

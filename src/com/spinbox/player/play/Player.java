@@ -78,6 +78,7 @@ public final class Player {
 
     private Player(Context ctx) {
         this.ctx = ctx;
+        downloads = Downloads.get(ctx);
         am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         WifiManager wm = (WifiManager) ctx.getSystemService(Context.WIFI_SERVICE);
         wifi = wm == null ? null : wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "spinbox:stream");
@@ -167,6 +168,12 @@ public final class Player {
             Track t = current();
             long d = duration();
             if (t != null && t != scrobbled && curPrepared && d > 0 && position() >= d * 0.9) scrobble(t);
+            // Auto-cache: keep a copy of songs you play past halfway (if enabled; oldest dropped past the size cap).
+            if (t != null && t != autoCached && !curLocal && downloads.autoCap > 0 && curPrepared && d > 0
+                    && position() >= d * 0.5 && !downloads.has(t)) {
+                autoCached = t;
+                downloads.download(Collections.singletonList(t), false);
+            }
             save();
             main.postDelayed(this, 10000);
         }
@@ -197,6 +204,7 @@ public final class Player {
         bg.execute(() -> {
             try {
                 l.timeline(t, st, pos, dur);
+                flushPendingScrobbles(l);
                 reportStatus = "OK " + new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(new java.util.Date())
                         + " " + st.toUpperCase(java.util.Locale.US);
             } catch (Exception e) {
@@ -209,8 +217,9 @@ public final class Player {
         scrobbled = t;
         PlexLibrary l = lib;
         if (l != null) bg.execute(() -> {
-            try { l.scrobble(t); scrobbleCount++; } catch (Exception ignored) {}
+            try { l.scrobble(t); scrobbleCount++; } catch (Exception e) { savePendingScrobble(t); }
         });
+        else savePendingScrobble(t);
     }
 
     // ---------------------------------------------------------------- server play queues
@@ -316,13 +325,13 @@ public final class Player {
         } catch (Exception ignored) {}
     }
 
-    private static org.json.JSONObject toJson(Track t) throws org.json.JSONException {
+    static org.json.JSONObject toJson(Track t) throws org.json.JSONException {
         return new org.json.JSONObject().put("k", t.ratingKey).put("t", t.title).put("ar", t.artist).put("al", t.album)
                 .put("alk", t.albumKey).put("ark", t.artistKey).put("th", t.thumb).put("p", t.partKey)
                 .put("y", t.year).put("n", t.trackNo).put("d", t.durationMs).put("r", t.userRating).put("q", t.playQueueItemID);
     }
 
-    private static Track fromJson(org.json.JSONObject o) {
+    static Track fromJson(org.json.JSONObject o) {
         Track t = new Track();
         t.ratingKey = o.optString("k", null);
         t.title = o.optString("t", "?");
@@ -501,6 +510,12 @@ public final class Player {
     // ---------------------------------------------------------------- MediaPlayer plumbing
 
     private void startTrack(int i, boolean play, long seekMs) {
+        if (offlineOnly) { // only songs that are on the phone
+            int j = i;
+            while (j < queue.size() && !downloads.has(queue.get(j))) j++;
+            if (j >= queue.size()) { message = "NOT DOWNLOADED"; pause(); return; }
+            i = j;
+        }
         release(cur);
         cur = null;
         dropNext();
@@ -512,6 +527,7 @@ public final class Player {
         playWhenReady = play && requestFocus();
         if (lib == null && libs != null) lib = libs.get();
         cur = create(queue.get(i), false);
+        curLocal = curLocalNext;
         loadArt();
         changed();
     }
@@ -543,9 +559,59 @@ public final class Player {
      * alt = true: the other one, tried if the first fails.
      */
     private MediaPlayer create(Track t, boolean alt) {
+        java.io.File local = alt ? null : downloads.fileFor(t);
+        curLocalNext = local != null;
+        if (local != null) return createFile(local);
         int kbps = onCellular() ? cellKbps : wifiKbps;
         boolean transcode = alt != (kbps > 0);
         return createStream(t, transcode, kbps > 0 ? kbps : 320);
+    }
+
+    // ---------------------------------------------------------------- offline
+
+    private final Downloads downloads;
+    /** Play only songs that are downloaded (skips the rest). */
+    public boolean offlineOnly;
+    /** The current song is playing from a file on the phone. */
+    public boolean curLocal;
+    private boolean curLocalNext;
+    private Track autoCached;
+
+    private MediaPlayer createFile(java.io.File f) {
+        MediaPlayer mp = new MediaPlayer();
+        mp.setAudioAttributes(attrs);
+        mp.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK);
+        mp.setOnPreparedListener(this::onPrepared);
+        mp.setOnCompletionListener(this::onCompletion);
+        mp.setOnErrorListener(this::onError);
+        try {
+            mp.setDataSource(f.getPath());
+            mp.prepareAsync();
+        } catch (Exception e) {
+            main.post(() -> onError(mp, MediaPlayer.MEDIA_ERROR_UNKNOWN, 0));
+        }
+        return mp;
+    }
+
+    /** Play counts that couldn't reach Plex (offline) wait here and go out with the next successful report. */
+    private void savePendingScrobble(Track t) {
+        android.content.SharedPreferences p = ctx.getSharedPreferences("spinbox", Context.MODE_PRIVATE);
+        java.util.Set<String> s = new java.util.HashSet<>(p.getStringSet("pendingScrobbles", new java.util.HashSet<>()));
+        s.add(t.ratingKey);
+        p.edit().putStringSet("pendingScrobbles", s).apply();
+    }
+
+    private void flushPendingScrobbles(PlexLibrary l) {
+        android.content.SharedPreferences p = ctx.getSharedPreferences("spinbox", Context.MODE_PRIVATE);
+        java.util.Set<String> s = p.getStringSet("pendingScrobbles", null);
+        if (s == null || s.isEmpty()) return;
+        java.util.Set<String> left = new java.util.HashSet<>();
+        for (String k : new ArrayList<>(s)) {
+            Track t = new Track();
+            t.ratingKey = k;
+            try { l.scrobble(t); scrobbleCount++; } catch (Exception e) { left.add(k); }
+        }
+        p.edit().putStringSet("pendingScrobbles", left).apply();
     }
 
     private MediaPlayer createStream(Track t, boolean transcode, int kbps) {
