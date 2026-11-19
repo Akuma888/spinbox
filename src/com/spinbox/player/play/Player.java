@@ -1,0 +1,833 @@
+package com.spinbox.player.play;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Bitmap;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.MediaPlayer;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.net.Uri;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+
+import com.spinbox.player.model.Track;
+import com.spinbox.player.plex.PlexLibrary;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Supplier;
+
+/**
+ * The real player (one per app process). Streams tracks from Plex with the framework MediaPlayer,
+ * pre-loads the next track and chains it with setNextMediaPlayer for (near) gapless playback, falls
+ * back to a server MP3 transcode if a file can't be decoded, and drives the MediaSession that the
+ * lock screen, notification and Bluetooth/headset buttons use. All calls on the main thread.
+ */
+public final class Player {
+    public static final int REPEAT_OFF = 0, REPEAT_ALL = 1, REPEAT_ONE = 2;
+
+    private static Player instance;
+
+    public static synchronized Player get(Context c) {
+        if (instance == null) instance = new Player(c.getApplicationContext());
+        return instance;
+    }
+
+    private final Context ctx;
+    private final AudioManager am;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService bg = Executors.newSingleThreadExecutor();
+    private final MediaSession session;
+    private final WifiManager.WifiLock wifi;
+    private final AudioAttributes attrs = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build();
+
+    private Supplier<PlexLibrary> libs;
+    private PlexLibrary lib;
+    private List<Track> queue = new ArrayList<>(), original = new ArrayList<>();
+    private int index;
+    public boolean shuffle;
+    public int repeat = REPEAT_OFF;
+    public final HashMap<Track, Integer> ratings = new HashMap<>();
+
+    private MediaPlayer cur, nxt;
+    private int nxtIndex = -1;
+    private boolean curPrepared, nxtPrepared, playWhenReady, curTranscoded;
+    private long pendingSeek;
+    private AudioFocusRequest focusReq;
+    private boolean resumeOnGain, ducked;
+    private Bitmap art;
+    private Track artFor;
+    private PlaybackService service;
+    /** A message for the LCD (e.g. a track that can't play); the UI shows and clears it. */
+    public String message;
+
+    private Player(Context ctx) {
+        this.ctx = ctx;
+        am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        WifiManager wm = (WifiManager) ctx.getSystemService(Context.WIFI_SERVICE);
+        wifi = wm == null ? null : wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "spinbox:stream");
+        if (wifi != null) wifi.setReferenceCounted(false);
+        session = new MediaSession(ctx, "Spinbox");
+        session.setCallback(new MediaSession.Callback() {
+            @Override public void onPlay() { resume(); }
+            @Override public void onPause() { pause(); }
+            @Override public void onSkipToNext() { next(); }
+            @Override public void onSkipToPrevious() { prev(); }
+            @Override public void onSeekTo(long pos) { seekTo(pos); }
+            @Override public void onStop() { stop(); }
+        }, main);
+        // Headphones unplugged / Bluetooth audio dropped: pause.
+        BroadcastReceiver noisy = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) { if (playWhenReady) pause(); }
+        };
+        IntentFilter f = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(noisy, f, Context.RECEIVER_EXPORTED);
+        else ctx.registerReceiver(noisy, f);
+        restore();
+    }
+
+    /** Where to get the Plex library (and so stream URLs) from. */
+    public void setLibrarySource(Supplier<PlexLibrary> libs) { this.libs = libs; }
+
+    // ---------------------------------------------------------------- queue info
+
+    public boolean hasQueue() { return !queue.isEmpty(); }
+    public Track current() { return hasQueue() ? queue.get(index) : null; }
+    public int index() { return index; }
+    public int size() { return queue.size(); }
+    public Track at(int i) { return queue.get(i); }
+    public boolean isPlaying() { return playWhenReady && hasQueue(); }
+    public boolean isBuffering() { return playWhenReady && hasQueue() && !curPrepared; }
+
+    public long position() {
+        if (cur != null && curPrepared) {
+            try { return cur.getCurrentPosition(); } catch (IllegalStateException ignored) {}
+        }
+        return pendingSeek;
+    }
+
+    public long duration() {
+        if (cur != null && curPrepared) {
+            try { int d = cur.getDuration(); if (d > 0) return d; } catch (IllegalStateException ignored) {}
+        }
+        Track t = current();
+        return t == null ? 0 : Math.max(1000, t.durationMs);
+    }
+
+    /** Stars 0..5: what you set here, else what Plex has. */
+    public int rating(Track t) {
+        Integer r = ratings.get(t);
+        return r != null ? r : Math.round(t.userRating / 2f);
+    }
+
+    private Track pendingRate;
+    private final Runnable rateNow = () -> {
+        Track t = pendingRate;
+        PlexLibrary l = lib;
+        if (t == null || l == null) return;
+        int stars = rating(t);
+        bg.execute(() -> { try { l.rate(t, stars); } catch (Exception ignored) {} });
+    };
+
+    /** Set stars and send them to Plex once the wheel settles. */
+    public void setRating(Track t, int stars) {
+        ratings.put(t, stars);
+        t.userRating = stars * 2;
+        pendingRate = t;
+        main.removeCallbacks(rateNow);
+        main.postDelayed(rateNow, 1200);
+    }
+
+    // ---------------------------------------------------------------- reporting to Plex
+
+    private Track reportedTrack, scrobbled;
+    private String reportedState;
+    private long reportedDur;
+
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            if (!playWhenReady || !hasQueue()) return;
+            report(true);
+            Track t = current();
+            long d = duration();
+            if (t != null && t != scrobbled && curPrepared && d > 0 && position() >= d * 0.9) scrobble(t);
+            save();
+            main.postDelayed(this, 10000);
+        }
+    };
+
+    /** Timeline: on every state/track change, and every 10 s while playing (force). */
+    private void report(boolean force) {
+        Track t = current();
+        String st = !hasQueue() ? "stopped" : playWhenReady ? "playing" : "paused";
+        if (reportedTrack != null && reportedTrack != t && !"stopped".equals(reportedState))
+            send(reportedTrack, "stopped", reportedDur, reportedDur);
+        if (t == null) { reportedTrack = null; reportedState = null; return; }
+        if (force || t != reportedTrack || !st.equals(reportedState)) {
+            reportedDur = duration();
+            send(t, st, position(), reportedDur);
+            reportedTrack = t;
+            reportedState = st;
+        }
+    }
+
+    /** Last reporting result, for Settings/About ("OK 12:04 PLAYING", "ERROR: ..."). */
+    public volatile String reportStatus = "NONE YET";
+    public volatile int scrobbleCount;
+
+    private void send(Track t, String st, long pos, long dur) {
+        PlexLibrary l = lib;
+        if (l == null) return;
+        bg.execute(() -> {
+            try {
+                l.timeline(t, st, pos, dur);
+                reportStatus = "OK " + new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(new java.util.Date())
+                        + " " + st.toUpperCase(java.util.Locale.US);
+            } catch (Exception e) {
+                reportStatus = "ERROR: " + com.spinbox.player.plex.PlexHttp.describe(e);
+            }
+        });
+    }
+
+    private void scrobble(Track t) {
+        scrobbled = t;
+        PlexLibrary l = lib;
+        if (l != null) bg.execute(() -> {
+            try { l.scrobble(t); scrobbleCount++; } catch (Exception ignored) {}
+        });
+    }
+
+    // ---------------------------------------------------------------- server play queues
+
+    private long pqId;
+    private boolean pqDone, feeding;
+
+    /** Play a server play queue (Shuffle Songs, the Songs list); more of it loads as you get near the end. */
+    public void playQueue(PlexLibrary.Queue q) {
+        if (q.items.isEmpty()) return;
+        int start = 0;
+        for (int i = 0; i < q.items.size(); i++) if (q.items.get(i).playQueueItemID == q.selectedItemId) start = i;
+        boolean sh = shuffle;
+        shuffle = false; // the server already ordered it
+        play(q.items, start);
+        shuffle = sh;
+        pqId = q.id;
+        pqDone = q.total > 0 && q.items.size() >= q.total;
+        feedIfNeeded();
+    }
+
+    private void feedIfNeeded() {
+        if (pqId <= 0 || pqDone || feeding || !hasQueue() || index < queue.size() - 5) return;
+        long after = queue.get(queue.size() - 1).playQueueItemID;
+        PlexLibrary l = lib;
+        if (after <= 0 || l == null) return;
+        feeding = true;
+        long id = pqId;
+        bg.execute(() -> {
+            List<Track> more = null;
+            try { more = l.moreQueue(id, after); } catch (Exception ignored) {}
+            List<Track> got = more;
+            main.post(() -> {
+                feeding = false;
+                if (id != pqId || got == null) return;
+                if (got.isEmpty()) { pqDone = true; return; }
+                queue.addAll(got);
+                original.addAll(got);
+                if (nxt == null && cur != null && curPrepared) prepareNext();
+                save();
+            });
+        });
+    }
+
+    // ---------------------------------------------------------------- resume (survives app restarts)
+
+    private int savedIndex = -1;
+    private boolean savedPlaying;
+
+    private java.io.File stateFile() { return new java.io.File(ctx.getFilesDir(), "queue.json"); }
+
+    /** Remember the queue, track and position (on track changes, pauses, every 10 s and when the app is left). */
+    public void save() {
+        savedIndex = index;
+        savedPlaying = playWhenReady;
+        java.io.File f = stateFile();
+        if (!hasQueue()) { bg.execute(f::delete); return; }
+        try {
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("index", index).put("pos", position()).put("shuffle", shuffle).put("repeat", repeat).put("pq", pqId).put("pqDone", pqDone);
+            org.json.JSONArray a = new org.json.JSONArray();
+            for (Track t : queue) a.put(toJson(t));
+            o.put("queue", a);
+            String s = o.toString();
+            bg.execute(() -> {
+                try {
+                    java.io.File tmp = new java.io.File(f.getPath() + ".tmp");
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                        out.write(s.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                    if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f); }
+                } catch (Exception ignored) {}
+            });
+        } catch (org.json.JSONException ignored) {}
+    }
+
+    /** Load the last queue, paused at the saved position. */
+    private void restore() {
+        java.io.File f = stateFile();
+        if (!f.exists()) return;
+        try {
+            byte[] b = new byte[(int) f.length()];
+            try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+                int n = 0;
+                while (n < b.length) { int r = in.read(b, n, b.length - n); if (r < 0) break; n += r; }
+            }
+            org.json.JSONObject o = new org.json.JSONObject(new String(b, java.nio.charset.StandardCharsets.UTF_8));
+            org.json.JSONArray a = o.getJSONArray("queue");
+            List<Track> list = new ArrayList<>();
+            for (int i = 0; i < a.length(); i++) list.add(fromJson(a.getJSONObject(i)));
+            if (list.isEmpty()) return;
+            queue = list;
+            original = new ArrayList<>(list);
+            index = Math.max(0, Math.min(list.size() - 1, o.optInt("index", 0)));
+            pendingSeek = o.optLong("pos", 0);
+            shuffle = o.optBoolean("shuffle", false);
+            repeat = o.optInt("repeat", REPEAT_OFF);
+            pqId = o.optLong("pq", 0);
+            pqDone = o.optBoolean("pqDone", false);
+            playWhenReady = false;
+            savedIndex = index;
+            updateState();
+        } catch (Exception ignored) {}
+    }
+
+    private static org.json.JSONObject toJson(Track t) throws org.json.JSONException {
+        return new org.json.JSONObject().put("k", t.ratingKey).put("t", t.title).put("ar", t.artist).put("al", t.album)
+                .put("alk", t.albumKey).put("ark", t.artistKey).put("th", t.thumb).put("p", t.partKey)
+                .put("y", t.year).put("n", t.trackNo).put("d", t.durationMs).put("r", t.userRating).put("q", t.playQueueItemID);
+    }
+
+    private static Track fromJson(org.json.JSONObject o) {
+        Track t = new Track();
+        t.ratingKey = o.optString("k", null);
+        t.title = o.optString("t", "?");
+        t.artist = o.optString("ar", "");
+        t.album = o.optString("al", "");
+        t.albumKey = o.optString("alk", null);
+        t.artistKey = o.optString("ark", null);
+        t.thumb = o.optString("th", null);
+        t.partKey = o.optString("p", null);
+        t.year = o.optInt("y", 0);
+        t.trackNo = o.optInt("n", 0);
+        t.durationMs = o.optLong("d", 0);
+        t.userRating = (float) o.optDouble("r", 0);
+        t.playQueueItemID = o.optLong("q", 0);
+        return t;
+    }
+
+    // ---------------------------------------------------------------- volume (the phone's music volume)
+
+    public int volume() {
+        int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        return max <= 0 ? 0 : Math.round(100f * am.getStreamVolume(AudioManager.STREAM_MUSIC) / max);
+    }
+
+    /** Set 0..100. Returns the new value (snapped to the phone's volume steps). */
+    public int setVolume(int pct) {
+        int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        int idx = Math.max(0, Math.min(max, Math.round(pct * max / 100f)));
+        try { am.setStreamVolume(AudioManager.STREAM_MUSIC, idx, 0); } catch (SecurityException ignored) {}
+        return volume();
+    }
+
+    /** Step the phone's volume one notch (the wheel's Volume mode). */
+    public boolean stepVolume(int dir) {
+        int before = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        try {
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
+        } catch (SecurityException ignored) {}
+        return am.getStreamVolume(AudioManager.STREAM_MUSIC) != before;
+    }
+
+    // ---------------------------------------------------------------- transport
+
+    public void play(List<Track> list, int start) {
+        if (list.isEmpty()) return;
+        lib = libs == null ? null : libs.get();
+        pqId = 0;
+        pqDone = false;
+        original = new ArrayList<>(list);
+        queue = new ArrayList<>(list);
+        index = Math.max(0, Math.min(start, queue.size() - 1));
+        if (shuffle) applyShuffle();
+        startTrack(index, true, 0);
+    }
+
+    public void toggle() {
+        if (!hasQueue()) return;
+        if (playWhenReady) pause();
+        else resume();
+    }
+
+    public void pause() {
+        playWhenReady = false;
+        if (cur != null && curPrepared) {
+            try { cur.pause(); } catch (IllegalStateException ignored) {}
+        }
+        changed();
+    }
+
+    public void resume() {
+        if (!hasQueue() || !requestFocus()) return;
+        playWhenReady = true;
+        if (cur == null) startTrack(index, true, pendingSeek);
+        else if (curPrepared) {
+            try { cur.start(); } catch (IllegalStateException ignored) {}
+        }
+        changed();
+    }
+
+    public void next() {
+        if (!hasQueue()) return;
+        int ni = index + 1;
+        if (ni >= queue.size()) {
+            if (repeat != REPEAT_OFF) ni = 0;
+            else return;
+        }
+        startTrack(ni, playWhenReady || cur == null, 0);
+    }
+
+    public void prev() {
+        if (!hasQueue()) return;
+        if (position() > 3000) { seekTo(0); return; }
+        if (index > 0) startTrack(index - 1, playWhenReady || cur == null, 0);
+        else if (repeat == REPEAT_ALL) startTrack(queue.size() - 1, playWhenReady || cur == null, 0);
+        else seekTo(0);
+    }
+
+    public void jumpTo(int i) {
+        if (i >= 0 && i < queue.size()) startTrack(i, true, 0);
+    }
+
+    public void seek(long deltaMs) {
+        if (hasQueue()) seekTo(Math.max(0, Math.min(duration() - 1000, position() + deltaMs)));
+    }
+
+    public void seekTo(long ms) {
+        if (cur != null && curPrepared) {
+            try { cur.seekTo((int) ms); } catch (IllegalStateException ignored) {}
+        } else pendingSeek = ms;
+        changed();
+    }
+
+    /** Stop and clear the queue. */
+    public void stop() {
+        release(cur);
+        cur = null;
+        dropNext();
+        queue = new ArrayList<>();
+        original = new ArrayList<>();
+        index = 0;
+        playWhenReady = false;
+        curPrepared = false;
+        pendingSeek = 0;
+        if (focusReq != null) am.abandonAudioFocusRequest(focusReq);
+        session.setActive(false);
+        changed();
+        save();
+    }
+
+    public void playNext(Track t) {
+        if (!hasQueue()) { play(Collections.singletonList(t), 0); return; }
+        queue.add(index + 1, t);
+        original.add(t);
+        refreshNext();
+    }
+
+    public void addToQueue(Track t) {
+        if (!hasQueue()) { play(Collections.singletonList(t), 0); return; }
+        queue.add(t);
+        original.add(t);
+        refreshNext();
+    }
+
+    public void setShuffle(boolean on) {
+        if (on == shuffle) return;
+        shuffle = on;
+        if (!hasQueue()) return;
+        if (on) applyShuffle();
+        else {
+            Track c = current();
+            queue = new ArrayList<>(original);
+            index = Math.max(0, queue.indexOf(c));
+        }
+        refreshNext();
+    }
+
+    public void setRepeat(int r) {
+        repeat = r;
+        refreshNext();
+    }
+
+    private void applyShuffle() {
+        Track c = queue.get(index);
+        List<Track> rest = new ArrayList<>(queue);
+        rest.remove(index);
+        Collections.shuffle(rest);
+        queue = new ArrayList<>();
+        queue.add(c);
+        queue.addAll(rest);
+        index = 0;
+    }
+
+    /** Kept for the UI's heartbeat; the real player needs no ticking. */
+    public void update(long now) {}
+
+    // ---------------------------------------------------------------- MediaPlayer plumbing
+
+    private void startTrack(int i, boolean play, long seekMs) {
+        release(cur);
+        cur = null;
+        dropNext();
+        index = i;
+        curPrepared = false;
+        curTranscoded = false;
+        scrobbled = null;
+        pendingSeek = seekMs;
+        playWhenReady = play && requestFocus();
+        if (lib == null && libs != null) lib = libs.get();
+        cur = create(queue.get(i), false);
+        loadArt();
+        changed();
+    }
+
+    // ---------------------------------------------------------------- streaming quality
+
+    /** kbps for Wi-Fi / cellular; 0 = the original file. */
+    public int wifiKbps = 0, cellKbps = 192;
+
+    private boolean onCellular() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            android.net.NetworkCapabilities c = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            return c != null && c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+                    && !c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** "ORIGINAL" or "192K MP3" for the network we're on now. */
+    public String qualityNow() {
+        int k = onCellular() ? cellKbps : wifiKbps;
+        return (onCellular() ? "CELL " : "WIFI ") + (k == 0 ? "ORIGINAL" : k + "K MP3");
+    }
+
+    /**
+     * alt = false: the preferred stream (original file, or an MP3 at the quality setting);
+     * alt = true: the other one, tried if the first fails.
+     */
+    private MediaPlayer create(Track t, boolean alt) {
+        int kbps = onCellular() ? cellKbps : wifiKbps;
+        boolean transcode = alt != (kbps > 0);
+        return createStream(t, transcode, kbps > 0 ? kbps : 320);
+    }
+
+    private MediaPlayer createStream(Track t, boolean transcode, int kbps) {
+        MediaPlayer mp = new MediaPlayer();
+        mp.setAudioAttributes(attrs);
+        mp.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK);
+        mp.setOnPreparedListener(this::onPrepared);
+        mp.setOnCompletionListener(this::onCompletion);
+        mp.setOnErrorListener(this::onError);
+        String url = lib == null ? null : transcode ? lib.transcodeUrl(t, kbps) : lib.directUrl(t);
+        try {
+            if (url == null) throw new java.io.IOException("no stream");
+            mp.setDataSource(ctx, Uri.parse(url), lib.streamHeaders());
+            mp.prepareAsync();
+        } catch (Exception e) {
+            main.post(() -> onError(mp, MediaPlayer.MEDIA_ERROR_UNKNOWN, 0));
+        }
+        return mp;
+    }
+
+    private void onPrepared(MediaPlayer mp) {
+        if (mp == cur) {
+            curPrepared = true;
+            if (pendingSeek > 0) mp.seekTo((int) pendingSeek);
+            if (ducked) mp.setVolume(0.2f, 0.2f);
+            if (playWhenReady) mp.start();
+            changed();
+            prepareNext();
+        } else if (mp == nxt) {
+            nxtPrepared = true;
+            if (cur != null && curPrepared) {
+                try { cur.setNextMediaPlayer(nxt); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private void onCompletion(MediaPlayer mp) {
+        if (mp != cur) return;
+        Track done = current();
+        if (done != null && done != scrobbled) scrobble(done);
+        scrobbled = null;
+        if (nxt != null && nxtPrepared) {
+            // The chained player has already started: just move along.
+            MediaPlayer old = cur;
+            cur = nxt;
+            index = nxtIndex;
+            nxt = null;
+            nxtIndex = -1;
+            nxtPrepared = false;
+            curPrepared = true;
+            curTranscoded = false;
+            pendingSeek = 0;
+            release(old);
+            loadArt();
+            changed();
+            prepareNext();
+            return;
+        }
+        int ni = nextIndex();
+        if (sleepEndOfSong && ni >= 0) { // sleep timer: stop here, ready to continue with the next song
+            sleepEndOfSong = false;
+            message = "SLEEP TIMER: GOOD NIGHT";
+            release(cur);
+            cur = null;
+            curPrepared = false;
+            playWhenReady = false;
+            index = ni;
+            pendingSeek = 0;
+            loadArt();
+            changed();
+            return;
+        }
+        if (ni < 0) { // end of the queue
+            release(cur);
+            cur = null;
+            curPrepared = false;
+            playWhenReady = false;
+            pendingSeek = 0;
+            changed();
+        } else startTrack(ni, true, 0);
+    }
+
+    // ---------------------------------------------------------------- sleep timer
+
+    private boolean sleepEndOfSong;
+    private long sleepAt; // elapsedRealtime, 0 = off
+    private final Runnable sleepNow = () -> {
+        sleepAt = 0;
+        if (playWhenReady) { pause(); message = "SLEEP TIMER: GOOD NIGHT"; }
+    };
+
+    /** minutes > 0: pause after that long; -1: at the end of this song; 0: off. */
+    public void setSleep(int minutes) {
+        main.removeCallbacks(sleepNow);
+        sleepAt = 0;
+        sleepEndOfSong = minutes < 0;
+        if (minutes > 0) {
+            sleepAt = SystemClock.elapsedRealtime() + minutes * 60000L;
+            main.postDelayed(sleepNow, minutes * 60000L);
+        }
+        if (cur != null && curPrepared) prepareNext(); // end-of-song mode must not chain the next track
+    }
+
+    /** "" when off, "SONG" for end of song, else minutes left like "14M". */
+    public String sleepLabel() {
+        if (sleepEndOfSong) return "SONG";
+        if (sleepAt <= 0) return "";
+        long left = sleepAt - SystemClock.elapsedRealtime();
+        return Math.max(1, (left + 59999) / 60000) + "M";
+    }
+
+    private boolean onError(MediaPlayer mp, int what, int extra) {
+        if (mp == nxt) { dropNext(); return true; }
+        if (mp != cur) { release(mp); return true; }
+        Track t = current();
+        if (!curTranscoded && t != null) {
+            // Android couldn't decode (or reach) the original file: ask the server for an MP3.
+            release(cur);
+            curTranscoded = true;
+            curPrepared = false;
+            cur = create(t, true);
+            curTranscoded = true;
+            return true;
+        }
+        message = "CAN'T PLAY THIS SONG";
+        int ni = nextIndex();
+        if (ni < 0 || ni == index) {
+            release(cur);
+            cur = null;
+            curPrepared = false;
+            playWhenReady = false;
+            changed();
+        } else startTrack(ni, playWhenReady, 0);
+        return true;
+    }
+
+    private int nextIndex() {
+        if (repeat == REPEAT_ONE) return index;
+        if (index + 1 < queue.size()) return index + 1;
+        if (repeat == REPEAT_ALL && !queue.isEmpty()) return 0;
+        return -1;
+    }
+
+    private void prepareNext() {
+        dropNext();
+        int ni = nextIndex();
+        if (ni < 0 || cur == null || sleepEndOfSong) return;
+        nxtIndex = ni;
+        nxt = create(queue.get(ni), false);
+    }
+
+    /** The queue or repeat changed: re-pick the track we pre-load. */
+    private void refreshNext() {
+        if (cur != null && curPrepared) prepareNext();
+        changed();
+    }
+
+    private void dropNext() {
+        if (nxt != null) {
+            if (cur != null && curPrepared) {
+                try { cur.setNextMediaPlayer(null); } catch (Exception ignored) {}
+            }
+            release(nxt);
+        }
+        nxt = null;
+        nxtIndex = -1;
+        nxtPrepared = false;
+    }
+
+    private static void release(MediaPlayer mp) {
+        if (mp == null) return;
+        try { mp.reset(); } catch (Exception ignored) {}
+        try { mp.release(); } catch (Exception ignored) {}
+    }
+
+    // ---------------------------------------------------------------- audio focus
+
+    private final AudioManager.OnAudioFocusChangeListener focusListener = change -> {
+        switch (change) {
+            case AudioManager.AUDIOFOCUS_LOSS:
+                resumeOnGain = false;
+                pause();
+                break;
+            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                if (playWhenReady) { resumeOnGain = true; pause(); }
+                break;
+            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
+                ducked = true;
+                if (cur != null && curPrepared) cur.setVolume(0.2f, 0.2f);
+                break;
+            case AudioManager.AUDIOFOCUS_GAIN:
+                if (ducked) {
+                    ducked = false;
+                    if (cur != null && curPrepared) cur.setVolume(1f, 1f);
+                }
+                if (resumeOnGain) { resumeOnGain = false; resume(); }
+                break;
+        }
+    };
+
+    private boolean requestFocus() {
+        if (focusReq == null) {
+            focusReq = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attrs)
+                    .setOnAudioFocusChangeListener(focusListener, main)
+                    .build();
+        }
+        return am.requestAudioFocus(focusReq) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+    }
+
+    // ---------------------------------------------------------------- session, art, service
+
+    public MediaSession.Token sessionToken() { return session.getSessionToken(); }
+    public Bitmap art() { return artFor == current() ? art : null; }
+
+    private void loadArt() {
+        Track t = current();
+        PlexLibrary l = lib;
+        if (t == null || l == null || t.thumb == null || t == artFor) { updateMetadata(); return; }
+        art = null;
+        artFor = null;
+        updateMetadata();
+        bg.execute(() -> {
+            Bitmap b = null;
+            try { b = l.art(t.thumb, 400); } catch (Exception ignored) {}
+            Bitmap fb = b;
+            main.post(() -> {
+                if (t != current()) return;
+                art = fb;
+                artFor = t;
+                updateMetadata();
+                if (service != null) service.refresh();
+            });
+        });
+    }
+
+    private void updateMetadata() {
+        Track t = current();
+        if (t == null) return;
+        MediaMetadata.Builder b = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, t.title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, t.artist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, t.album)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, duration());
+        if (art() != null) b.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art());
+        session.setMetadata(b.build());
+    }
+
+    private void updateState() {
+        int st = !hasQueue() ? PlaybackState.STATE_STOPPED
+                : isBuffering() ? PlaybackState.STATE_BUFFERING
+                : playWhenReady ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
+        session.setPlaybackState(new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+                        | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                        | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP)
+                .setState(st, position(), st == PlaybackState.STATE_PLAYING ? 1f : 0f, SystemClock.elapsedRealtime())
+                .build());
+    }
+
+    private void changed() {
+        updateState();
+        if (hasQueue()) {
+            if (!session.isActive()) session.setActive(true);
+            updateMetadata();
+        }
+        if (wifi != null) {
+            if (playWhenReady && !wifi.isHeld()) wifi.acquire();
+            else if (!playWhenReady && wifi.isHeld()) wifi.release();
+        }
+        report(false);
+        feedIfNeeded();
+        main.removeCallbacks(tick);
+        if (playWhenReady) main.postDelayed(tick, 10000);
+        if (index != savedIndex || playWhenReady != savedPlaying) save();
+        if (service != null) service.refresh();
+        else if (playWhenReady && hasQueue()) {
+            Intent i = new Intent(ctx, PlaybackService.class);
+            try { ctx.startForegroundService(i); } catch (Exception ignored) {}
+        }
+    }
+
+    void attach(PlaybackService s) { service = s; }
+    void detach(PlaybackService s) { if (service == s) service = null; }
+}

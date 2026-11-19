@@ -1,0 +1,295 @@
+package com.spinbox.player.ui;
+
+import com.spinbox.player.play.Player;
+import com.spinbox.player.games.NameThatTrack;
+import com.spinbox.player.games.OrbitDefense;
+import com.spinbox.player.games.RingBreaker;
+import com.spinbox.player.games.StackDrop;
+import com.spinbox.player.model.Album;
+import com.spinbox.player.model.Artist;
+import com.spinbox.player.model.Track;
+import com.spinbox.player.plex.PlexLibrary;
+import com.spinbox.player.ui.ListScreen.Item;
+
+import java.util.List;
+
+/** Builds the menu tree from your Plex music library. */
+public final class Menus {
+    private Menus() {}
+
+    /** The root menu; rebuilt each time it's shown. */
+    public static final class MainMenu extends ListScreen {
+        public MainMenu(Controller ctl) {
+            super(ctl, "SPINBOX");
+        }
+
+        @Override
+        public void onShown() {
+            String keep = selectedLabel();
+            items.clear();
+            if (!ctl.plexState.signedIn()) add(new Item("Sign In to Plex").arrow().onSelect(() -> ctl.push(new SignInScreen(ctl))));
+            add(new Item("Music").arrow().onSelect(() -> ctl.push(music(ctl))));
+            if (ctl.player.hasQueue()) add(new Item("Now Playing").arrow().onSelect(ctl::showNowPlaying));
+            add(new Item("Shuffle Songs").onSelect(ctl::shuffleAll));
+            add(new Item("Games").arrow().onSelect(() -> ctl.push(games(ctl))));
+            add(new Item("Settings").arrow().onSelect(() -> ctl.push(settings(ctl))));
+            add(new Item("About").arrow().onSelect(() -> ctl.push(about(ctl))));
+            reselect(keep);
+        }
+    }
+
+    static Screen needPlex(Controller ctl) {
+        if (!ctl.plexState.signedIn())
+            return new MessageScreen(ctl, "Music", "Sign in to Plex first:", "Main Menu > Sign In to Plex.");
+        return new MessageScreen(ctl, "Music", "No music library chosen.", "", "Settings > Plex > Library.");
+    }
+
+    static Screen music(Controller ctl) {
+        PlexLibrary lib = ctl.library();
+        if (lib == null) return needPlex(ctl);
+        return new ListScreen(ctl, "Music")
+                .add(new Item("Playlists").arrow().onSelect(() -> ctl.push(playlists(ctl, lib))))
+                .add(new Item("Artists").arrow().onSelect(() -> ctl.push(allArtists(ctl, lib))))
+                .add(new Item("Albums").arrow().onSelect(() -> ctl.push(allAlbums(ctl, lib))))
+                .add(new Item("Songs").arrow().onSelect(() -> ctl.push(allSongs(ctl, lib))))
+                .add(new Item("Genres").arrow().onSelect(() -> ctl.push(genres(ctl, lib))))
+                .add(new Item("Recently Added").arrow().onSelect(() -> ctl.push(new LoadingScreen(ctl, "Recently Added", "LOADING",
+                        lib::recentAlbums, (List<Album> l) -> albumList(ctl, lib, "Recently Added", l)))))
+                .add(new Item("Search").arrow().onSelect(() -> ctl.push(new SearchScreen(ctl, lib))));
+    }
+
+    // ---- big lists, paged from the server ----
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, Object[]> LIST_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * The first page and the letter index of a big list, fetched at the same time, and remembered for
+     * 10 minutes so reopening Artists/Albums/Songs is instant. Returns {page, letters}.
+     */
+    static Object[] firstAndLetters(Controller ctl, PlexLibrary lib, String what,
+                                    java.util.concurrent.Callable<?> page,
+                                    java.util.concurrent.Callable<List<Object[]>> letters) throws Exception {
+        String key = lib.uri() + "|" + lib.section() + "|" + what;
+        Object[] hit = LIST_CACHE.get(key);
+        if (hit != null && System.currentTimeMillis() - (Long) hit[2] < 10 * 60 * 1000L) return hit;
+        java.util.concurrent.Future<List<Object[]>> lf = ctl.io.submit(letters);
+        Object p = page.call();
+        List<Object[]> l = null;
+        try { l = lf.get(20, java.util.concurrent.TimeUnit.SECONDS); } catch (Exception ignored) {}
+        Object[] r = {p, l, System.currentTimeMillis()};
+        LIST_CACHE.put(key, r);
+        return r;
+    }
+
+    static Screen allArtists(Controller ctl, PlexLibrary lib) {
+        return artistsAt(ctl, lib, "Artists", null);
+    }
+
+    /** Artists, either the whole library (path null) or one genre's. */
+    static Screen artistsAt(Controller ctl, PlexLibrary lib, String title, String path) {
+        return new LoadingScreen(ctl, title, "LOADING", () -> path == null
+                ? firstAndLetters(ctl, lib, "artists", () -> lib.artists(0, PagedListScreen.PAGE), () -> lib.letters(PlexLibrary.ARTIST))
+                : new Object[]{lib.artistPage(path, 0, PagedListScreen.PAGE), null},
+                (Object[] r) -> {
+                    @SuppressWarnings("unchecked") PlexLibrary.Page<Artist> first = (PlexLibrary.Page<Artist>) r[0];
+                    @SuppressWarnings("unchecked") List<Object[]> letters = (List<Object[]>) r[1];
+                    return new PagedListScreen<Artist>(ctl, title, first, letters,
+                            (s, n) -> path == null ? lib.artists(s, n) : lib.artistPage(path, s, n),
+                            a -> a.title, true, (list, i, a) -> ctl.push(artist(ctl, lib, a)), null);
+                });
+    }
+
+    static Screen allAlbums(Controller ctl, PlexLibrary lib) {
+        return new LoadingScreen(ctl, "Albums", "LOADING", () -> firstAndLetters(ctl, lib, "albums",
+                () -> lib.albums(0, PagedListScreen.PAGE), () -> lib.letters(PlexLibrary.ALBUM)),
+                (Object[] r) -> {
+                    @SuppressWarnings("unchecked") PlexLibrary.Page<Album> first = (PlexLibrary.Page<Album>) r[0];
+                    @SuppressWarnings("unchecked") List<Object[]> letters = (List<Object[]>) r[1];
+                    return new PagedListScreen<Album>(ctl, "Albums", first, letters, lib::albums,
+                            a -> a.title, true, (list, i, a) -> ctl.push(album(ctl, lib, a)), null);
+                });
+    }
+
+    static Screen allSongs(Controller ctl, PlexLibrary lib) {
+        return new LoadingScreen(ctl, "Songs", "LOADING", () -> firstAndLetters(ctl, lib, "songs",
+                () -> lib.tracks(0, PagedListScreen.PAGE), () -> lib.letters(PlexLibrary.TRACK)),
+                (Object[] r) -> {
+                    @SuppressWarnings("unchecked") PlexLibrary.Page<Track> first = (PlexLibrary.Page<Track>) r[0];
+                    @SuppressWarnings("unchecked") List<Object[]> letters = (List<Object[]>) r[1];
+                    return new PagedListScreen<Track>(ctl, "Songs", first, letters, lib::tracks, t -> t.title, false,
+                            (list, i, t) -> ctl.playLibraryFrom(t),
+                            (list, i, t) -> ctl.push(songOptions(ctl, lib, t)));
+                });
+    }
+
+    // ---- small lists ----
+
+    static Screen playlists(Controller ctl, PlexLibrary lib) {
+        return new LoadingScreen(ctl, "Playlists", "LOADING", lib::playlists, (List<Artist> pls) -> {
+            if (pls.isEmpty()) return new MessageScreen(ctl, "Playlists", "No music playlists on this server.");
+            ListScreen s = new ListScreen(ctl, "Playlists");
+            for (Artist p : pls)
+                s.add(new Item(p.title).arrow().onSelect(() -> ctl.push(new LoadingScreen(ctl, p.title, "LOADING",
+                        () -> lib.playlistTracks(p.ratingKey), (List<Track> l) -> songs(ctl, lib, p.title, l)))));
+            return s;
+        });
+    }
+
+    static Screen genres(Controller ctl, PlexLibrary lib) {
+        return new LoadingScreen(ctl, "Genres", "LOADING", lib::genres, (List<String[]> gs) -> {
+            if (gs.isEmpty()) return new MessageScreen(ctl, "Genres", "No genres in this library.");
+            ListScreen s = new ListScreen(ctl, "Genres");
+            for (String[] g : gs) s.add(new Item(g[0]).arrow().onSelect(() -> ctl.push(artistsAt(ctl, lib, g[0], g[1]))));
+            return s;
+        });
+    }
+
+    static Screen artist(Controller ctl, PlexLibrary lib, Artist a) {
+        return new LoadingScreen(ctl, a.title, "LOADING", () -> lib.artistAlbums(a.ratingKey), (List<Album> albums) -> {
+            ListScreen s = new ListScreen(ctl, a.title);
+            s.add(new Item("All Songs").arrow().onSelect(() -> ctl.push(new LoadingScreen(ctl, a.title, "LOADING",
+                    () -> lib.artistTracks(a.ratingKey), (List<Track> l) -> songs(ctl, lib, a.title, l)))));
+            for (Album al : albums)
+                s.add(new Item(al.title).right(() -> al.year > 0 ? String.valueOf(al.year) : "").arrow()
+                        .onSelect(() -> ctl.push(album(ctl, lib, al))));
+            return s;
+        });
+    }
+
+    static Screen albumList(Controller ctl, PlexLibrary lib, String title, List<Album> albums) {
+        ListScreen s = new ListScreen(ctl, title);
+        for (Album al : albums) s.add(new Item(al.title).arrow().onSelect(() -> ctl.push(album(ctl, lib, al))));
+        return s;
+    }
+
+    static Screen album(Controller ctl, PlexLibrary lib, Album al) {
+        return new LoadingScreen(ctl, al.title, "LOADING", () -> lib.albumTracks(al.ratingKey),
+                (List<Track> l) -> songs(ctl, lib, al.title, l));
+    }
+
+    static Screen songs(Controller ctl, PlexLibrary lib, String title, List<Track> list) {
+        if (list.isEmpty()) return new MessageScreen(ctl, title, "No songs here.");
+        ListScreen s = new ListScreen(ctl, title);
+        for (int i = 0; i < list.size(); i++) {
+            final int idx = i;
+            Track t = list.get(i);
+            s.add(new Item(t.title)
+                    .onSelect(() -> ctl.playList(list, idx))
+                    .onHold(() -> ctl.push(songOptions(ctl, lib, t))));
+        }
+        return s;
+    }
+
+    static Screen songOptions(Controller ctl, PlexLibrary lib, Track t) {
+        Player p = ctl.player;
+        ListScreen s = new ListScreen(ctl, t.title)
+                .add(new Item("Play Next").onSelect(() -> { p.playNext(t); ctl.pop(); ctl.toast("PLAYING NEXT"); }))
+                .add(new Item("Add to Queue").onSelect(() -> { p.addToQueue(t); ctl.pop(); ctl.toast("ADDED TO QUEUE"); }));
+        if (t.albumKey != null) {
+            Album al = new Album();
+            al.ratingKey = t.albumKey;
+            al.title = t.album;
+            s.add(new Item("Go to Album").arrow().onSelect(() -> { ctl.pop(); ctl.push(album(ctl, lib, al)); }));
+        }
+        if (t.artistKey != null) {
+            Artist a = new Artist();
+            a.ratingKey = t.artistKey;
+            a.title = t.artist;
+            s.add(new Item("Go to Artist").arrow().onSelect(() -> { ctl.pop(); ctl.push(artist(ctl, lib, a)); }));
+        }
+        return s.add(new Item("Cancel").onSelect(ctl::pop));
+    }
+
+    static Screen upNext(Controller ctl) {
+        ListScreen s = new ListScreen(ctl, "Up Next");
+        Player p = ctl.player;
+        for (int i = p.index(); i < p.size(); i++) {
+            final int idx = i;
+            Track t = p.at(i);
+            s.add(new Item((i == p.index() ? "> " : "") + t.title).onSelect(() -> { p.jumpTo(idx); ctl.pop(); }));
+        }
+        return s;
+    }
+
+    static Screen games(Controller ctl) {
+        return new ListScreen(ctl, "Games")
+                .add(new Item("Ring Breaker").arrow().onSelect(() -> ctl.push(new RingBreaker(ctl))))
+                .add(new Item("Stack Drop").arrow().onSelect(() -> ctl.push(new StackDrop(ctl))))
+                .add(new Item("Name That Track").arrow().onSelect(() -> ctl.push(new NameThatTrack(ctl))))
+                .add(new Item("Orbit Defense").arrow().onSelect(() -> ctl.push(new OrbitDefense(ctl))));
+    }
+
+    private static final int[] KBPS = {0, 320, 192, 128};
+
+    static String kbpsLabel(int k) { return k == 0 ? "ORIGINAL" : k + "K"; }
+
+    static int nextKbps(int k) {
+        for (int i = 0; i < KBPS.length; i++) if (KBPS[i] == k) return KBPS[(i + 1) % KBPS.length];
+        return 0;
+    }
+
+    static Screen settings(Controller ctl) {
+        final String[] haptic = {"OFF", "LIGHT", "STRONG"};
+        final int[] tpt = {12, 18, 24, 30, 36};
+        return new ListScreen(ctl, "Settings")
+                .add(new Item("Plex").arrow().right(() -> ctl.plexState.signedIn() ? ctl.plexState.username : "SIGNED OUT")
+                        .onSelect(() -> ctl.push(new PlexAccountScreen(ctl))))
+                .add(new Item("Sleep Timer").right(() -> ctl.player.sleepLabel().isEmpty() ? "OFF" : ctl.player.sleepLabel()).onSelect(() -> {
+                    final int[] opts = {0, 15, 30, 45, 60, -1};
+                    ctl.sleepOpt = (ctl.sleepOpt + 1) % opts.length;
+                    ctl.player.setSleep(opts[ctl.sleepOpt]);
+                }))
+                .add(new Item("Wi-Fi Quality").right(() -> kbpsLabel(ctl.player.wifiKbps)).onSelect(() -> {
+                    ctl.player.wifiKbps = nextKbps(ctl.player.wifiKbps);
+                    ctl.savePrefs();
+                }))
+                .add(new Item("Cell Quality").right(() -> kbpsLabel(ctl.player.cellKbps)).onSelect(() -> {
+                    ctl.player.cellKbps = nextKbps(ctl.player.cellKbps);
+                    ctl.savePrefs();
+                }))
+                .add(new Item("Theme").right(() -> ctl.theme.name).onSelect(ctl::cycleTheme))
+                .add(new Item("Album Art").right(() -> ctl.colorArt ? "COLOR" : "LCD").onSelect(() -> {
+                    ctl.colorArt = !ctl.colorArt;
+                    ctl.savePrefs();
+                }))
+                .add(new Item("Haptics").right(() -> haptic[ctl.haptics.level]).onSelect(() -> {
+                    ctl.haptics.level = (ctl.haptics.level + 1) % 3;
+                    ctl.savePrefs();
+                }))
+                .add(new Item("Click Sound").right(() -> ctl.clickOn ? "ON" : "OFF").onSelect(() -> {
+                    ctl.clickOn = !ctl.clickOn;
+                    ctl.savePrefs();
+                }))
+                .add(new Item("Ticks/Turn").right(() -> String.valueOf(ctl.ticksPerTurn)).onSelect(() -> {
+                    int i = 0;
+                    while (i < tpt.length && tpt[i] != ctl.ticksPerTurn) i++;
+                    ctl.ticksPerTurn = tpt[(i + 1) % tpt.length];
+                    ctl.savePrefs();
+                }))
+                .add(new Item("Acceleration").right(() -> ctl.accel ? "ON" : "OFF").onSelect(() -> {
+                    ctl.accel = !ctl.accel;
+                    ctl.savePrefs();
+                }))
+                .add(new Item("Game Sounds").right(() -> ctl.gameSounds ? "ON" : "OFF").onSelect(() -> {
+                    ctl.gameSounds = !ctl.gameSounds;
+                    ctl.savePrefs();
+                }));
+    }
+
+    static Screen about(Controller ctl) {
+        return new MessageScreen(ctl, "About",
+                "SPINBOX " + ctl.versionName,
+                "M5: polish",
+                "",
+                "Plex: " + (ctl.plexState.signedIn() ? ctl.plexState.username : "signed out"),
+                "Server: " + (ctl.plexState.serverName == null ? "none" : ctl.plexState.serverName
+                        + " (" + ctl.plexState.connKind + ")"),
+                "Library: " + (ctl.plexState.libraryTitle == null ? "none" : ctl.plexState.libraryTitle),
+                "",
+                "Plex reports: " + ctl.player.reportStatus,
+                "Plays counted this session: " + ctl.player.scrobbleCount,
+                "Streaming: " + ctl.player.qualityNow(),
+                "",
+                "Haptics: " + ctl.haptics.describe());
+    }
+}

@@ -1,0 +1,13 @@
+# Build output and packages
+build/
+*.apk
+*.zip
+
+# Signing: the keystore and its password stay on this PC only
+signing.local.ps1
+*.keystore
+*.jks
+
+# OS clutter
+Thumbs.db
+desktop.ini

@@ -1,0 +1,66 @@
+# Spinbox (working name)
+
+An original click wheel music player for Plex, for the phone and tablet. The full plan is in [PLAN.md](PLAN.md).
+
+**Current state: M0–M5 + M8 (v0.7.0)**
+- **Games:** Ring Breaker, Stack Drop, Name That Track (clips from your library) and Orbit Defense.
+- **Settings:**
+  - Streaming quality for Wi-Fi and cellular (Original / 320 / 192 / 128K MP3)
+  - Sleep timer
+  - Five themes: Brick, Neon Arcade, Weather 95, Candy Grape, Candy Lime
+- **Plex sees your listening:** what's playing shows in the Plex dashboard, plays are counted, and star ratings sync.
+- **Shuffle Songs** covers the whole library through a server play queue.
+- **Resume:** the queue and position survive closing the app.
+- **Plex sign-in** happens in your browser with a PIN: the app never sees your password.
+  - Use Main Menu → Sign In to Plex, or Settings → Plex.
+  - The token is encrypted with an Android Keystore key.
+- Spinbox finds your server (trying local, remote and relay connections and keeping the best) and your Music library.
+- **Browse your real library:** Playlists, Artists, Albums, Songs, Genres, Recently Added and Search.
+  - Long lists load page by page as you spin.
+  - Now Playing shows the album cover, dithered into the LCD shades.
+- **Real playback (M3):**
+  - Background playback with a media notification, lock-screen and Bluetooth/headset controls.
+  - Gapless chaining, audio focus, and pause on unplug.
+  - Full-color album art on Now Playing. Settings → Album Art switches to the LCD dither.
+- Four wheel games: **Ring Breaker**, **Stack Drop**, **Name That Track** and **Orbit Defense** (Main Menu → Games).
+
+## Build and install
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build_app.ps1 -Device 192.168.1.61:PORT,192.168.1.237:PORT
+```
+- Toolchain: `..\tools-android` and `..\platform-tools` (no Android Studio).
+- Signing: `signing.local.ps1` here, else the shared `..\signing.local.ps1`.
+- Output: `build\Spinbox.apk`, also copied to Downloads.
+- Use `-NoInstall` to just build.
+- Find the wireless debugging ports with `adb mdns services`.
+- The launcher icon comes from `tools\make_icon.ps1`.
+
+## Controls
+| Wheel | Action |
+|---|---|
+| Circular drag | Scroll (clockwise = down). Fast spins accelerate long lists and show a big letter. |
+| Center | Select. **Hold** for options: on a song, Play Next/Add to Queue/Go to Album/Artist; on Now Playing, Up Next. |
+| Menu (top) | Back. **Hold** to jump to the Main Menu. In a game, pause. |
+| Play/Pause (bottom) | Toggle. **Hold** to stop and clear the queue. |
+| Next / Prev (right / left) | Skip. **Hold** to scrub. |
+
+- **Now Playing:** Select cycles what the wheel controls: Volume → Scrub → Rating → Shuffle → Repeat.
+- **Settings:**
+  - Plex
+  - Sleep timer
+  - Wi-Fi and cell quality
+  - Theme
+  - Album art (color or LCD)
+  - Haptics
+  - Click sound
+  - Ticks per turn
+  - Acceleration
+  - Game sounds
+- **Keyboard/D-pad (for testing):** arrows = wheel, Enter = Select, Space = Play, M = Menu, Back = Menu.
+
+## Layout
+- `src/com/spinbox/player/ui`: device view (rendering + wheel input), controller, screens, pixel font, themes, haptics
+- `src/com/spinbox/player/games`: GameScreen host + Ring Breaker, Stack Drop, Name That Track, Orbit Defense
+- `src/com/spinbox/player/plex`: Plex client (PIN sign-in, servers, connection racing, libraries), Keystore token store, saved state
+- `src/com/spinbox/player/model`: Track / Album / Artist
+- `src/com/spinbox/player/play`: Player (MediaPlayer + gapless + MediaSession + audio focus) and PlaybackService (foreground media notification)
