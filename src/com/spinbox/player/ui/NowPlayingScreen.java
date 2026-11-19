@@ -83,11 +83,22 @@ public final class NowPlayingScreen extends Screen {
         return overflow || hiOverflow;
     }
 
+    /** TAPE: the reels turn every 110 ms, so ~18 fps is plenty; when paused only the clock/labels change. */
+    private boolean tapeDrawn, tapeScroll, tapePlaying;
+
+    @Override
+    public int frameMs(long now) {
+        if (!tapeDrawn) return 33;
+        if (tapeScroll) return 33;
+        return tapePlaying ? 55 : 250;
+    }
+
     // ---- TAPE style: the retroTape cassette deck (positions from the theme's .wps, 320x240) ----
 
     /** A label line on the cassette: centred when it fits, else scrolling. */
-    private static void tapeLine(Hi h, String s, float x, float y, float w, float size, int color, boolean bold, boolean center, long since) {
+    private void tapeLine(Hi h, String s, float x, float y, float w, float size, int color, boolean bold, boolean center, long since) {
         float tw = h.textW(s, size, bold);
+        if (tw > w) tapeScroll = true;
         if (tw <= w && center) h.text(s, x + (w - tw) / 2, y, size, color, bold);
         else h.textClip(s, x, y, w, size, color, bold, Hi.marquee(tw, w, since));
     }
@@ -95,10 +106,13 @@ public final class NowPlayingScreen extends Screen {
     public void drawTape(Hi h, long now) {
         Player p = ctl.player;
         if (mode != Mode.VOLUME && now - modeAt > 6000) mode = Mode.VOLUME;
-        hiOverflow = true; // the reels spin / labels scroll
+        hiOverflow = true; // the clock, reels and labels change; frameMs() sets the pace
+        tapeDrawn = true;
+        tapeScroll = false;
         h.image(Hi.tDeck, 0, 0, 320, 240);
         Track s = p.current();
         boolean playing = p.isPlaying();
+        tapePlaying = playing || p.isBuffering();
         long dur = Math.max(1, p.duration()), pos = s == null ? 0 : p.position();
 
         // cassette label: art thumbnail + artist / title / album
@@ -204,6 +218,7 @@ public final class NowPlayingScreen extends Screen {
         Player p = ctl.player;
         if (mode != Mode.VOLUME && now - modeAt > 6000) mode = Mode.VOLUME;
         hiOverflow = false;
+        tapeDrawn = false;
         if (!p.hasQueue()) {
             h.textCenter("Nothing playing", h.h / 2 - 10, 18, Hi.DIM, false);
             return;
@@ -275,6 +290,8 @@ public final class NowPlayingScreen extends Screen {
         Theme t = g.t;
         Player p = ctl.player;
         if (mode != Mode.VOLUME && now - modeAt > 6000) mode = Mode.VOLUME;
+        hiOverflow = false; // pixel themes: only the marquee (overflow) animates
+        tapeDrawn = false;
         if (!p.hasQueue()) {
             overlayArt = null;
             g.textCenter("NOTHING PLAYING", g.h / 2 - 4, t.lcdDim);

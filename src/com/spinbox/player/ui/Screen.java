@@ -28,6 +28,8 @@ public abstract class Screen {
 
     /** True while the screen needs frames (marquees, games). */
     public boolean animating(long now) { return false; }
+    /** While animating, how often to redraw (ms). 0 = every display refresh (games only: it costs CPU). */
+    public int frameMs(long now) { return 33; }
     /** Letter for the fast-scroll overlay, or 0. */
     public char letter() { return 0; }
     /** Use the whole LCD, no title bar. */

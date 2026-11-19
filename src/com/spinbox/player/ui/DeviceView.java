@@ -196,8 +196,18 @@ public final class DeviceView extends View {
             PixelFont.paintOverlays(canvas, offX, offY, scale);
         }
 
-        if (ctl.needsFrame(now) || dragging) postInvalidateOnAnimation();
+        // Pace redraws: slides and drags follow the display; marquees, reels and the like tick slower so
+        // the full-resolution skins don't load the CPU (that starved playback into stuttering).
+        removeCallbacks(frameTick);
+        if (dragging || ctl.animFrom != null) postInvalidateOnAnimation();
+        else if (ctl.needsFrame(now)) {
+            int ms = ctl.top().frameMs(now);
+            if (ms <= 0) postInvalidateOnAnimation();
+            else postDelayed(frameTick, ms);
+        }
     }
+
+    private final Runnable frameTick = this::invalidate;
 
     // ---- cached body and LCD backgrounds (textures are per-pixel, so build them once per theme/size) ----
 

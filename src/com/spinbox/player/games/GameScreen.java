@@ -76,6 +76,7 @@ public abstract class GameScreen extends Screen {
 
     @Override public boolean fullScreen() { return true; }
     @Override public boolean animating(long now) { return true; }
+    @Override public int frameMs(long now) { return 0; }
 
     @Override
     public void onShown() {
