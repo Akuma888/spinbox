@@ -353,7 +353,7 @@ Roughly **6–8k lines of Java** plus asset scripts. Each milestone ends with an
   - **About:** now says "Made by Brandon".
   - **Not changed:** Name That Track clips still use Android's built-in streaming.
 - **Still open:**
-  - The tablet hasn't been tried.
+  - (Done) **Tablet (Galaxy Tab A, SM-T510) works (v0.8.2):** landscape layout with a wider screen panel; sign-in, browsing and playback all tested.
   - **M7 (optional):** Shield TV mode.
 
 M0–M4 is the core app. M0 is deliberately first so you can judge the wheel feel before any Plex work.
