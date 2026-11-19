@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Behind the icon art where a launcher's mask is larger than the art's own rounded square. -->
+    <color name="ic_launcher_bg">#FF16191F</color>
+</resources>
