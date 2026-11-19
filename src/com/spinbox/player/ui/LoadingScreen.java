@@ -41,11 +41,11 @@ public final class LoadingScreen extends Screen {
     @Override
     public void drawHi(Hi h, long now) {
         if (error != null) {
-            h.textCenter(Hi.nice(error), h.h / 2 - 22, 18, Hi.WHITE, true);
-            h.textCenter("Press Menu to go back", h.h / 2 + 4, 14, Hi.DIM, false);
+            h.textCenter(Hi.nice(error), h.h / 2 - 22, 18, h.ink, true);
+            h.textCenter("Press Menu to go back", h.h / 2 + 4, 14, h.dim, false);
             return;
         }
-        h.textCenter(Hi.nice(msg), h.h / 2 - 24, 18, Hi.WHITE, true);
+        h.textCenter(Hi.nice(msg), h.h / 2 - 24, 18, h.ink, true);
         h.dots(h.h / 2 + 12, now);
     }
 

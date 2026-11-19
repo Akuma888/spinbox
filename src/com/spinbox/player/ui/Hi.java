@@ -30,6 +30,68 @@ public final class Hi {
     public static final int WHITE = 0xFFFFFFFF, DIM = 0xB3FFFFFF, FAINT = 0x66FFFFFF, BAR = 0xFF2592AA;
     public static final float STATUS = 30, ROW = 28;
 
+    /**
+     * TAPE style (port of "retroTape" v3.0 by Humberto Santana, CC BY-SA 3.0; artwork in assets/tape_*):
+     * dark ink on the J-card's ruled paper, a blue gradient selection bar, rows on the paper's lines.
+     */
+    public boolean tape;
+    /** Text colours for the current style. */
+    public int ink = WHITE, dim = DIM, faint = FAINT;
+    public static final float TAPE_ROW = 18.2f;
+
+    public void setStyle(boolean tapeStyle) {
+        tape = tapeStyle;
+        ink = tape ? 0xFF393939 : WHITE;
+        dim = tape ? 0xFF7A7A7A : DIM;
+        faint = tape ? 0x55393939 : FAINT;
+    }
+
+    // ---- retroTape artwork ----
+    static Bitmap tDeck, tJcard, tPb, tPb2, tWheel, tBatt, tCharge, tVol, tRepeat, tShuffle, tPlay, tPause, tFfw, tRew, tMec, tHdd;
+
+    static void loadTape(Context ctx) {
+        if (tDeck != null) return;
+        tDeck = asset(ctx, "tape_", "deck");
+        tJcard = asset(ctx, "tape_", "jcard");
+        tPb = asset(ctx, "tape_", "pb");
+        tPb2 = asset(ctx, "tape_", "pb2");
+        tWheel = asset(ctx, "tape_", "wheel");
+        tBatt = asset(ctx, "tape_", "batt");
+        tCharge = asset(ctx, "tape_", "charge");
+        tVol = asset(ctx, "tape_", "vol");
+        tRepeat = asset(ctx, "tape_", "repeat");
+        tShuffle = asset(ctx, "tape_", "shuffle");
+        tPlay = asset(ctx, "tape_", "play");
+        tPause = asset(ctx, "tape_", "pause");
+        tFfw = asset(ctx, "tape_", "ffw");
+        tRew = asset(ctx, "tape_", "rew");
+        tMec = asset(ctx, "tape_", "mec_in");
+        tHdd = asset(ctx, "tape_", "hdd");
+    }
+
+    private static Bitmap asset(Context ctx, String prefix, String name) {
+        try (InputStream in = ctx.getAssets().open(prefix + name + ".png")) {
+            return BitmapFactory.decodeStream(in);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Text with its top at y, in the condensed face used for the tape's small labels. */
+    public void small(String s, float x, float y, float size, int color, boolean right, float maxW) {
+        text.setTypeface(condensed);
+        text.setTextSize(px(size));
+        float tw = text.measureText(s) / u;
+        float xx = right ? x + maxW - Math.min(tw, maxW) : x;
+        c.save();
+        c.clipRect(px(x), px(y - size), px(x + maxW), px(y + size * 1.4f));
+        text.setColor(color);
+        c.drawText(s, px(xx), px(y + size * 0.82f), text);
+        c.restore();
+    }
+
+    private final Typeface condensed = Typeface.create("sans-serif-condensed", Typeface.BOLD);
+
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bmp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -57,11 +119,7 @@ public final class Hi {
     }
 
     private static Bitmap asset(Context ctx, String name) {
-        try (InputStream in = ctx.getAssets().open("refresh_" + name + ".png")) {
-            return BitmapFactory.decodeStream(in);
-        } catch (Exception e) {
-            return null;
-        }
+        return asset(ctx, "refresh_", name);
     }
 
     // ---- basics (all in units) ----
@@ -147,6 +205,17 @@ public final class Hi {
         if (b == null) return;
         rf.set(px(x), px(y), px(x + ww), px(y + hh));
         c.drawBitmap(b, null, rf, bmp);
+    }
+
+    /** A bitmap scaled to fill (x,y,ww,hh), centre-cropped. */
+    public void imageCrop(Bitmap b, float x, float y, float ww, float hh) {
+        if (b == null) return;
+        float bw = b.getWidth(), bh = b.getHeight();
+        float s = Math.max(px(ww) / bw, px(hh) / bh);
+        float sw = px(ww) / s, sh = px(hh) / s;
+        src.set((int) ((bw - sw) / 2), (int) ((bh - sh) / 2), (int) ((bw + sw) / 2), (int) ((bh + sh) / 2));
+        rf.set(px(x), px(y), px(x + ww), px(y + hh));
+        c.drawBitmap(b, src, rf, bmp);
     }
 
     /** A bitmap inside a rounded rectangle (album art). */
@@ -245,44 +314,58 @@ public final class Hi {
     public int list(Rows r, int sel, int top, long selAge) {
         overflow = false;
         int n = r.count();
-        if (n == 0) { textCenter("Empty", h / 2 - 10, 17, DIM, false); return 0; }
-        int rows = Math.max(1, (int) ((h - 6) / ROW));
+        float row = tape ? TAPE_ROW : ROW, fs = tape ? 12.5f : 17, rfs = tape ? 11 : 15;
+        float top0 = tape ? 0 : 4, tpad = tape ? 3.5f : 4;
+        if (n == 0) { textCenter("Empty", h / 2 - 10, fs, dim, false); return 0; }
+        int rows = Math.max(1, (int) ((h - top0 - 2) / row));
         if (sel < top) top = sel;
         if (sel >= top + rows) top = sel - rows + 1;
         top = Math.max(0, Math.min(top, Math.max(0, n - rows)));
         boolean bar = n > rows;
-        float rw = w - (bar ? 12 : 0);
+        float rw = w - (bar ? (tape ? 6 : 12) : 0);
+        int selInk = tape ? 0xFF292929 : WHITE;
         for (int k = 0; k < rows && top + k < n; k++) {
             int i = top + k;
-            float y = 4 + k * ROW;
+            float y = top0 + k * row;
             boolean s = i == sel;
-            if (s) round(4, y, rw - 8, ROW - 2, 7, BAR);
-            float x = 12;
-            int ic = r.icon(i);
+            if (s) {
+                if (tape) { // the theme's gradient bar (55b0ed -> 30a1ed)
+                    fill.setShader(new android.graphics.LinearGradient(0, px(y), 0, px(y + row), 0xFF55B0ED, 0xFF30A1ED,
+                            android.graphics.Shader.TileMode.CLAMP));
+                    c.drawRect(px(1), px(y + 0.5f), px(rw - 1), px(y + row - 0.5f), fill);
+                    fill.setShader(null);
+                } else round(4, y, rw - 8, ROW - 2, 7, BAR);
+            }
+            float x = tape ? 5 : 12;
+            int ic = tape ? -1 : r.icon(i);
             if (ic >= 0) { icon(ic, x, y + (ROW - 2 - 18) / 2, 18); x += 26; }
-            float x2 = rw - 14;
-            if (r.arrow(i)) { chevron(x2 - 5, y + 8, 11, s ? WHITE : DIM); x2 -= 16; }
+            float x2 = rw - (tape ? 6 : 14);
+            if (r.arrow(i)) {
+                if (tape) { chevron(x2 - 3, y + 5, 8, s ? selInk : dim); x2 -= 10; }
+                else { chevron(x2 - 5, y + 8, 11, s ? WHITE : DIM); x2 -= 16; }
+            }
             String right = r.right(i);
             if (right != null && !right.isEmpty()) {
                 String rt = nice(right);
-                float tw = textW(rt, 15, false);
-                text(rt, x2 - tw, y + 6, 15, s ? WHITE : DIM, false);
-                x2 -= tw + 10;
+                float tw = textW(rt, rfs, false);
+                text(rt, x2 - tw, y + tpad + (fs - rfs) * 0.6f, rfs, s ? selInk : dim, false);
+                x2 -= tw + (tape ? 6 : 10);
             }
             String l = r.label(i);
             float maxW = x2 - x;
-            if (l == null) { text("…", x, y + 4, 17, FAINT, false); continue; }
-            float lw = textW(l, 17, false);
+            if (l == null) { text("…", x, y + tpad, fs, faint, false); continue; }
+            float lw = textW(l, fs, tape);
             float sc = 0;
             if (s && lw > maxW) { overflow = true; sc = marquee(lw, maxW, selAge); }
-            textClip(l, x, y + 4, maxW, 17, WHITE, false, sc);
+            textClip(l, x, y + tpad, maxW, fs, s ? selInk : ink, tape, sc);
         }
         if (bar) {
-            float bh = rows * ROW;
-            round(w - 8, 6, 4, bh - 4, 2, FAINT);
-            float th = Math.max(16, (bh - 4) * rows / n);
-            float ty = 6 + (bh - 4 - th) * top / Math.max(1, n - rows);
-            round(w - 8, ty, 4, th, 2, WHITE);
+            float bh = rows * row;
+            float bx = tape ? w - 4 : w - 8, bwid = tape ? 2.5f : 4;
+            round(bx, top0 + 2, bwid, bh - 4, bwid / 2, faint);
+            float th = Math.max(tape ? 10 : 16, (bh - 4) * rows / n);
+            float ty = top0 + 2 + (bh - 4 - th) * top / Math.max(1, n - rows);
+            round(bx, ty, bwid, th, bwid / 2, tape ? 0xFF30A1ED : WHITE);
         }
         return top;
     }
@@ -307,29 +390,32 @@ public final class Hi {
         scroll = Math.min(scroll, extra);
         int shown = Math.min(rows, lines.size());
         float y0 = lines.size() <= rows ? (h - shown * lh) / 2 : 6;
-        for (int i = 0; i < shown; i++) textCenter(lines.get(scroll + i), y0 + i * lh, size, WHITE, false);
+        for (int i = 0; i < shown; i++) textCenter(lines.get(scroll + i), y0 + i * lh, size, ink, false);
         return extra;
     }
 
     /** Three pulsing dots (loading). */
     public void dots(float cy, long now) {
+        int rgb = ink & 0xFFFFFF;
         for (int i = 0; i < 3; i++) {
             float a = (float) (0.35 + 0.65 * Math.max(0, Math.sin(now / 220.0 - i * 0.9)));
-            circle(w / 2 - 16 + i * 16, cy, 4, ((int) (a * 255) << 24) | 0xFFFFFF);
+            circle(w / 2 - 16 + i * 16, cy, tape ? 3 : 4, ((int) (a * 255) << 24) | rgb);
         }
     }
 
     public void toast(String s) {
         String t = nice(s);
-        float tw = textW(t, 15, true) + 28;
-        round((w - tw) / 2, h - 46, tw, 30, 15, 0xE60B2F38);
-        textCenter(t, h - 39, 15, WHITE, true);
+        float fs = tape ? 12 : 15, th = tape ? 22 : 30;
+        float tw = textW(t, fs, true) + (tape ? 18 : 28);
+        round((w - tw) / 2, h - th - 14, tw, th, th / 2, tape ? 0xF030A1ED : 0xE60B2F38);
+        textCenter(t, h - th - 14 + (th - fs) / 2 - 1, fs, tape ? 0xFF292929 : WHITE, true);
     }
 
     public void bigLetter(char ch) {
-        float s = 86;
-        round((w - s) / 2, (h - s) / 2, s, s, 16, 0xE62592AA);
+        float s = tape ? 58 : 86;
+        round((w - s) / 2, (h - s) / 2, s, s, tape ? 8 : 16, tape ? 0xF030A1ED : 0xE62592AA);
         String l = String.valueOf(ch);
-        text(l, (w - textW(l, 56, true)) / 2, (h - s) / 2 + 12, 56, WHITE, true);
+        float fs = tape ? 38 : 56;
+        text(l, (w - textW(l, fs, true)) / 2, (h - s) / 2 + (s - fs) / 2 - 2, fs, tape ? 0xFF292929 : WHITE, true);
     }
 }

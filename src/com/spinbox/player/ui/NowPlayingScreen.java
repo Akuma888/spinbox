@@ -83,6 +83,102 @@ public final class NowPlayingScreen extends Screen {
         return overflow || hiOverflow;
     }
 
+    // ---- TAPE style: the retroTape cassette deck (positions from the theme's .wps, 320x240) ----
+
+    /** A label line on the cassette: centred when it fits, else scrolling. */
+    private static void tapeLine(Hi h, String s, float x, float y, float w, float size, int color, boolean bold, boolean center, long since) {
+        float tw = h.textW(s, size, bold);
+        if (tw <= w && center) h.text(s, x + (w - tw) / 2, y, size, color, bold);
+        else h.textClip(s, x, y, w, size, color, bold, Hi.marquee(tw, w, since));
+    }
+
+    public void drawTape(Hi h, long now) {
+        Player p = ctl.player;
+        if (mode != Mode.VOLUME && now - modeAt > 6000) mode = Mode.VOLUME;
+        hiOverflow = true; // the reels spin / labels scroll
+        h.image(Hi.tDeck, 0, 0, 320, 240);
+        Track s = p.current();
+        boolean playing = p.isPlaying();
+        long dur = Math.max(1, p.duration()), pos = s == null ? 0 : p.position();
+
+        // cassette label: art thumbnail + artist / title / album
+        if (s != null) {
+            if (s != lastSong) { lastSong = s; songAt = now; }
+            long since = now - songAt;
+            Bitmap art = ctl.art(s.thumb, 640);
+            float lx = 24, lw = 214;
+            if (art != null) { h.roundImage(art, 25, 23, 37, 37, 2); lx = 67; lw = 171; }
+            boolean center = art == null;
+            tapeLine(h, s.artist, lx, 24, lw, 10.5f, 0xFF4A3F00, false, center, since);
+            tapeLine(h, s.title, lx, 36, lw, 10.5f, 0xFF000000, true, center, since);
+            tapeLine(h, s.album, lx, 48, lw, 10.5f, 0xFF4A3F00, false, center, since);
+        } else {
+            tapeLine(h, "No tape", 24, 36, 214, 10.5f, 0xFF000000, true, true, 0);
+        }
+
+        // tape on the spools (left empties, right fills) and the turning reels
+        float f = Math.min(1f, pos / (float) dur);
+        h.frame(Hi.tPb, 36, Math.min(35, (int) (f * 36)), 94, 64, 37, 26, 255);
+        h.frame(Hi.tPb2, 38, Math.min(37, (int) (f * 38)), 131, 64, 40, 26, 255);
+        int wf = playing ? (int) ((now / 110) % 3) : 0;
+        h.frame(Hi.tWheel, 3, wf, 65, 64, 26, 26, 255);
+        h.frame(Hi.tWheel, 3, (wf + 1) % 3, 174, 64, 26, 26, 255);
+        if (s != null) h.small(time(dur), 204, 80, 7, 0xFF282200, false, 37);
+
+        // position / format lines (the second shows what the wheel controls when it isn't volume)
+        if (s != null) {
+            String posLine = (p.index() + 1) + " / " + p.size();
+            h.small(posLine, 24 + Math.max(0, (214 - h.textW(posLine, 9, true)) / 2), 97, 9, 0xFF282200, false, 214);
+            String info;
+            switch (mode) {
+                case SCRUB: info = "SCRUB"; break;
+                case RATING: {
+                    int r = p.rating(s);
+                    StringBuilder b = new StringBuilder("RATING ");
+                    for (int i = 0; i < 5; i++) b.append(i < r ? '★' : '☆');
+                    info = b.toString();
+                    break;
+                }
+                case SHUFFLE: info = "SHUFFLE " + (p.shuffle ? "ON" : "OFF"); break;
+                case REPEAT: info = "REPEAT " + (p.repeat == 0 ? "OFF" : p.repeat == 1 ? "ALL" : "ONE"); break;
+                default:
+                    info = p.isBuffering() ? "LOADING…"
+                            : (format(s) + (s.year > 0 ? "  /  " + s.year : "") + (p.curLocal ? "  /  ON PHONE" : ""));
+            }
+            float iw = h.textW(info, 8, true);
+            h.small(info, 24 + Math.max(0, (214 - iw) / 2), 111, 8, 0xFF282200, false, 214);
+        }
+
+        // head mechanism shows when the tape isn't moving
+        if (!playing) h.image(Hi.tMec, 117, 166, 99, 6);
+
+        // counter, battery meter, volume knob
+        h.small(time(pos), 266, 14, 10, 0xFFFFFFFF, true, 38);
+        int lvl = ctl.battery < 0 ? 100 : ctl.battery;
+        h.frame(Hi.tBatt, 9, Math.round(lvl / 100f * 8), 274, 67, 33, 20, 255);
+        if (ctl.charging) h.frame(Hi.tCharge, 2, (now / 600) % 2 == 0 ? 1 : 0, 265, 97, 10, 10, 255);
+        h.small(lvl + "%", 274, 98, 7, 0xFF2A2A2A, true, 40);
+        int vol = p.volume();
+        h.frame(Hi.tVol, 19, Math.round(vol / 100f * 18), 271, 118, 39, 41, 255);
+        h.small(String.valueOf(vol), 290, 162, 7, 0xFF2A2A2A, true, 24);
+
+        // buttons: shuffle, transport (pressed), repeat
+        if (p.shuffle) h.image(Hi.tShuffle, 32, 175, 20, 33);
+        if (s != null) {
+            if (playing || p.hasQueue()) h.image(Hi.tPlay, 60, 179, 37, 37);
+            if (!playing && p.hasQueue()) h.image(Hi.tPause, 173, 179, 37, 37);
+        }
+        if (p.repeat == 1) h.frame(Hi.tRepeat, 4, 0, 218, 175, 28, 33, 255);
+        else if (p.repeat == 2) h.frame(Hi.tRepeat, 4, 1, 218, 175, 28, 33, 255);
+        if (p.isBuffering()) h.image(Hi.tHdd, 291, 210, 23, 11);
+
+        // next track
+        String next = p.hasQueue() && p.index() + 1 < p.size() ? p.at(p.index() + 1).title
+                + ((now / 5000) % 2 == 1 ? "  by  " + p.at(p.index() + 1).artist : "") : "-  End  -";
+        float nw = h.textW(next, 9, true);
+        h.small(next, 64 + Math.max(0, (192 - nw) / 2), 228, 9, 0xFFDDDDDD, false, 192);
+    }
+
     // ---- REFRESH style: the theme's Now Playing layout ----
 
     private boolean hiOverflow;

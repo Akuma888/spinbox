@@ -17,6 +17,8 @@ public final class Theme {
     public int lcdBg2;
     /** Draw the screen at full resolution in the REFRESH style (ported Rockbox theme). */
     public boolean hires;
+    /** With hires: draw the TAPE style (ported retroTape theme) instead of REFRESH. */
+    public boolean tapeSkin;
 
     private Theme(String name) { this.name = name; }
 
@@ -35,7 +37,10 @@ public final class Theme {
     /** Graphite body; the screen uses the REFRESH style (port of the Rockbox theme "iPod reFresh Four" by Ciprian Dragu, CC BY-SA 3.0). */
     public static final Theme REFRESH = new Theme("REFRESH");
 
-    public static final Theme[] ALL = {BRICK, NEON, WEATHER, GRAPE, LIME, REFRESH};
+    /** Brushed-steel deck; the screen uses the TAPE style (port of "retroTape" v3.0 by Humberto Santana, CC BY-SA 3.0). */
+    public static final Theme TAPE = new Theme("TAPE");
+
+    public static final Theme[] ALL = {BRICK, NEON, WEATHER, GRAPE, LIME, REFRESH, TAPE};
 
     static {
         Theme t = BRICK;
@@ -97,6 +102,16 @@ public final class Theme {
         t.bezel = 0xFF050607; t.lcdBg = 0xFF0E3B45; t.lcdBg2 = 0xFF0B4F4A; t.lcdInk = 0xFFFFFFFF; t.lcdDim = 0xFF9FD3DC;
         t.lcdHiBg = 0xFF2592AA; t.lcdHiInk = 0xFFFFFFFF; t.lcdShade = 0xFF1C6676;
         t.wordmark = 0xFF4A5057; t.hires = true;
+
+        t = TAPE;
+        t.body = 0xFFA9ADB2; t.bodyLight = 0xFFD3D6DA; t.bodyShadow = 0xFF6E7277; t.texture = 1; t.bodyTex = 0xFF9A9EA3;
+        t.wheel = 0xFF5D6166; t.wheelTex = 0xFF676B70; t.wheelLight = 0xFF9FA3A8; t.wheelShadow = 0xFF34373A;
+        t.wheelPressed = 0xFF30A1ED; t.wheelLabel = 0xFFF0F0F0;
+        t.center = 0xFF6A6E73; t.centerLight = 0xFFB4B8BC; t.centerShadow = 0xFF3A3D40;
+        t.gap = 0xFF2A2C2E; t.dragDot = 0xFFF0D202;
+        t.bezel = 0xFF1C1C1C; t.lcdBg = 0xFFF6F6F4; t.lcdInk = 0xFF393939; t.lcdDim = 0xFF8A8A8A;
+        t.lcdHiBg = 0xFF43A9ED; t.lcdHiInk = 0xFF292929; t.lcdShade = 0xFFD9D6CC;
+        t.wordmark = 0xFF4A4E53; t.hires = true; t.tapeSkin = true;
     }
 
     public static int indexOf(Theme t) {

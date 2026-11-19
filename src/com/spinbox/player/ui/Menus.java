@@ -405,6 +405,7 @@ public final class Menus {
                 "Made by Brandon",
                 "",
                 "REFRESH theme: adapted from the Rockbox theme iPod reFresh Four by Ciprian Dragu, CC BY-SA 3.0.",
+                "TAPE theme: Modified/Derived from retroTape theme for iPod Video (CC-BY-SA 3.0) by Humberto Santana.",
                 "M5: polish",
                 "",
                 "Plex: " + (ctl.plexState.signedIn() ? ctl.plexState.username : "signed out"),

@@ -297,7 +297,93 @@ public final class DeviceView extends View {
     private boolean hiMode;
     private final Hi hi = new Hi();
 
+    /**
+     * TAPE style: the retroTape theme's fixed 320x240 layout, fitted (4:3) into the screen. Now Playing is
+     * the cassette deck; menus are the J-card, with the list in its ruled left column and the current
+     * album's cover on the right.
+     */
+    private void drawTape(Canvas canvas, long now) {
+        Hi.loadTape(getContext());
+        float k = scale;
+        float L = offX + lcd.left * k, T = offY + lcd.top * k, PW = lcd.width() * k, PH = lcd.height() * k;
+        float u = Math.min(PW / 320f, PH / 240f), fw = 320 * u, fh = 240 * u;
+        Screen top = ctl.top(), from = ctl.animFrom;
+        boolean deck = top instanceof NowPlayingScreen;
+        canvas.save();
+        canvas.clipRect(L, T, L + PW, T + PH);
+        canvas.drawColor(deck ? 0xFF1C1C1C : 0xFFF6F6F4);
+        canvas.translate(L + (PW - fw) / 2, T + (PH - fh) / 2);
+        hi.u = u;
+        hi.c = canvas;
+        hi.setStyle(true);
+        hi.w = 320;
+        hi.h = 240;
+        float pr = 1;
+        if (from != null) {
+            pr = (now - ctl.animStart) / (float) Controller.ANIM_MS;
+            if (pr >= 1 || deck || from instanceof NowPlayingScreen) { ctl.animFrom = null; from = null; }
+        }
+
+        if (deck) ((NowPlayingScreen) top).drawTape(hi, now);
+        else {
+            hi.image(Hi.tJcard, 0, 0, 320, 240);
+            // right half: the current album's cover (as the theme does with album art)
+            com.spinbox.player.model.Track cur = ctl.player.current();
+            Bitmap art = cur == null ? null : ctl.art(cur.thumb, 640);
+            if (art != null) hi.imageCrop(art, 160, 0, 160, 240);
+            else if (cur != null) {
+                hi.small(cur.artist, 161, 138, 11, 0xFF4A4A4A, false, 158);
+                hi.small(cur.title, 161, 160, 11, 0xFF353535, false, 158);
+                hi.small(cur.album, 161, 182, 11, 0xFF4A4A4A, false, 158);
+            }
+            // date / time and the menu title
+            java.util.Date d = new java.util.Date();
+            hi.small(new java.text.SimpleDateFormat("EEE d", java.util.Locale.US).format(d), 77, 4, 7, 0xFF000000, false, 79);
+            hi.small(android.text.format.DateFormat.getTimeFormat(getContext()).format(d), 77, 4, 7, 0xFF000000, true, 79);
+            String title = Hi.nice(top.hiTitle != null ? top.hiTitle : top.title);
+            float tw = hi.textW(title, 13, true);
+            hi.textClip(title, 1 + Math.max(0, (158 - tw) / 2), 28, 158, 13, 0xFF000000, true, 0);
+            // the list, in the ruled column
+            canvas.save();
+            canvas.clipRect(0, 49 * u, 160 * u, 230 * u);
+            if (from == null) drawTapeScreen(top, 0, now);
+            else {
+                float e = 1 - (1 - pr) * (1 - pr), off = 160 * e;
+                if (ctl.animDir > 0) { drawTapeScreen(from, -off, now); drawTapeScreen(top, 160 - off, now); }
+                else { drawTapeScreen(from, off, now); drawTapeScreen(top, -160 + off, now); }
+            }
+            canvas.restore();
+            // what's playing, along the bottom
+            hi.w = 320;
+            hi.h = 240;
+            if (cur != null) {
+                String bottom = cur.title + (ctl.player.isPlaying() ? "" : "  (paused)");
+                float bw2 = hi.textW(bottom, 7, true);
+                hi.small(bottom, 1 + Math.max(0, (158 - bw2) / 2), 231, 7, 0xFF767676, false, 158);
+            }
+        }
+
+        hi.w = 320;
+        hi.h = 240;
+        String toast = ctl.toastText(now);
+        if (toast != null) hi.toast(toast);
+        char big = ctl.bigLetter(now);
+        if (big != 0) hi.bigLetter(big);
+        hi.setStyle(false);
+        canvas.restore();
+    }
+
+    private void drawTapeScreen(Screen s, float dx, long now) {
+        hi.c.save();
+        hi.c.translate(dx * hi.u, 49 * hi.u);
+        hi.w = 160;
+        hi.h = 181;
+        s.drawHi(hi, now);
+        hi.c.restore();
+    }
+
     private void drawHi(Canvas canvas, long now) {
+        if (ctl.theme.tapeSkin) { drawTape(canvas, now); return; }
         float k = scale;
         float L = offX + lcd.left * k, T = offY + lcd.top * k, PW = lcd.width() * k, PH = lcd.height() * k;
         hi.u = PW / 320f;

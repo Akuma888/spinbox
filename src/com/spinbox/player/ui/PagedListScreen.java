@@ -72,7 +72,7 @@ public final class PagedListScreen<T> extends Screen {
 
     @Override
     public void drawHi(Hi h, long now) {
-        if (total == 0) { h.textCenter("Empty", h.h / 2 - 10, 17, Hi.DIM, false); return; }
+        if (total == 0) { h.textCenter("Empty", h.h / 2 - 10, 17, h.dim, false); return; }
         topHi = h.list(new Hi.Rows() {
             public int count() { return total; }
             public String label(int i) { return raws[i]; }
