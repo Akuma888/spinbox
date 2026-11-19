@@ -160,13 +160,13 @@ public final class Hi {
         c.restore();
     }
 
-    /** The theme's progress bar (pb_back, then pb clipped to frac). */
+    /** The theme's progress bar: pb is the track (backdrop), pb_back the fill clipped to frac (as in its %pb tag). */
     public void progress(float x, float y, float ww, float hh, float frac, boolean knob) {
         frac = Math.max(0, Math.min(1, frac));
-        if (pbBack != null) image(pbBack, x, y, ww, hh); else round(x, y, ww, hh, hh / 2, FAINT);
+        if (pb != null) image(pb, x, y, ww, hh); else round(x, y, ww, hh, hh / 2, FAINT);
         c.save();
         c.clipRect(px(x), px(y - 2), px(x + ww * frac), px(y + hh + 2));
-        if (pb != null) image(pb, x, y, ww, hh); else round(x, y, ww, hh, hh / 2, WHITE);
+        if (pbBack != null) image(pbBack, x, y, ww, hh); else round(x, y, ww, hh, hh / 2, WHITE);
         c.restore();
         if (knob) circle(x + ww * frac, y + hh / 2, hh * 1.4f, WHITE);
     }

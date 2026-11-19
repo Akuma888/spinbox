@@ -9,13 +9,17 @@ $app = Split-Path $PSScriptRoot
 $out = Join-Path $app 'assets'
 New-Item -ItemType Directory -Force $out | Out-Null
 
-function Convert-Bmp([string]$src, [string]$name) {
+function Convert-Bmp([string]$src, [string]$name, [switch]$KeyCorner) {
+    # -KeyCorner: also make the solid background colour (top-left pixel) transparent; the pill icons were
+    # drawn on the theme's own pill colour, which Spinbox draws itself.
     $in = [System.Drawing.Bitmap]::FromFile($src)
     $bmp = New-Object System.Drawing.Bitmap $in.Width, $in.Height, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $k = $in.GetPixel(0, 0)
     for ($y = 0; $y -lt $in.Height; $y++) {
         for ($x = 0; $x -lt $in.Width; $x++) {
             $c = $in.GetPixel($x, $y)
-            if ($c.R -eq 255 -and $c.G -eq 0 -and $c.B -eq 255) { $bmp.SetPixel($x, $y, [System.Drawing.Color]::Transparent) }
+            $near = $KeyCorner -and [Math]::Abs($c.R - $k.R) -le 14 -and [Math]::Abs($c.G - $k.G) -le 14 -and [Math]::Abs($c.B - $k.B) -le 14
+            if (($c.R -eq 255 -and $c.G -eq 0 -and $c.B -eq 255) -or $near) { $bmp.SetPixel($x, $y, [System.Drawing.Color]::Transparent) }
             else { $bmp.SetPixel($x, $y, $c) }
         }
     }
@@ -26,9 +30,10 @@ function Convert-Bmp([string]$src, [string]$name) {
 }
 
 $wps = Join-Path $Theme 'wps\iPod-reFresh-four'
-foreach ($n in 'backdrop-sbs', 'battery', 'volume', 'repeat', 'shuffle', 'status', 'lossless', 'pb', 'pb_back') {
+foreach ($n in 'backdrop-sbs', 'battery', 'status', 'lossless', 'pb', 'pb_back') {
     Convert-Bmp (Join-Path $wps "$n.bmp") $n
 }
+foreach ($n in 'volume', 'repeat', 'shuffle') { Convert-Bmp (Join-Path $wps "$n.bmp") $n -KeyCorner }
 Convert-Bmp (Join-Path $Theme 'icons\iPod-reFresh.bmp') 'icons'
 
 @'
