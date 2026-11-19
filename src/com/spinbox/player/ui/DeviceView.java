@@ -166,6 +166,7 @@ public final class DeviceView extends View {
         long now = SystemClock.uptimeMillis();
         Theme t = ctl.theme;
         lc.drawBitmap(bodyBitmap(t), 0, 0, null);
+        PixelFont.beginOverlays();
 
         drawLcd(now);
 
@@ -182,8 +183,10 @@ public final class DeviceView extends View {
 
         canvas.drawColor(t.body);
         dst.set(offX, offY, offX + lw * scale, offY + lh * scale);
+        PixelFont.endOverlays();
         canvas.drawBitmap(low, null, dst, blit);
         drawColorArt(canvas);
+        PixelFont.paintOverlays(canvas, offX, offY, scale);
 
         if (ctl.needsFrame(now) || dragging) postInvalidateOnAnimation();
     }
