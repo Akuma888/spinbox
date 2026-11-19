@@ -3,6 +3,7 @@ package com.spinbox.player.ui;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.os.SystemClock;
 
 import android.graphics.Bitmap;
@@ -93,6 +94,7 @@ public final class Controller {
         downloads.autoCap = autoCacheGb * (1L << 30);
         downloads.cellularOk = prefs.getBoolean("dlCell", false);
         player.offlineOnly = prefs.getBoolean("offlineOnly", false);
+        awakeMode = prefs.getInt("awakeMode2", 3);
         ticksPerTurn = prefs.getInt("tpt", 24);
         stack.add(new Menus.MainMenu(this));
         top().onShown();
@@ -104,7 +106,7 @@ public final class Controller {
         prefs.edit().putInt("theme", Theme.indexOf(theme)).putInt("haptics", haptics.level)
                 .putBoolean("click", clickOn).putBoolean("accel", accel).putBoolean("gameSounds", gameSounds).putBoolean("colorArt", colorArt).putInt("wifiKbps", player.wifiKbps).putInt("cellKbps", player.cellKbps)
                 .putInt("autoCacheGb", autoCacheGb).putBoolean("dlCell", downloads.cellularOk)
-                .putBoolean("offlineOnly", player.offlineOnly)
+                .putBoolean("offlineOnly", player.offlineOnly).putInt("awakeMode2", awakeMode)
                 .putInt("tpt", ticksPerTurn).apply();
         downloads.autoCap = autoCacheGb * (1L << 30);
         downloads.trim();
@@ -416,6 +418,46 @@ public final class Controller {
     private boolean fetchingLibrary;
 
     /** If we have a server but no library yet (e.g. the first fetch failed), quietly pick one. */
+    /** Screen stays on while Spinbox is open: 0 off, 1 on a wireless charger, 2 on any charger, 3 always. */
+    public int awakeMode;
+    /** BatteryManager.EXTRA_PLUGGED from the last battery update (0 = unplugged). */
+    public int plugged;
+
+    /** Keep the screen on (and show over the lock screen) while charging, per Awake on Charger. */
+    public void updateAwake(int pluggedNow) {
+        plugged = pluggedNow;
+        boolean wireless = plugged == android.os.BatteryManager.BATTERY_PLUGGED_WIRELESS;
+        boolean charging = awakeMode == 2 ? plugged != 0 : awakeMode == 1 && wireless;
+        boolean keep = awakeMode == 3 || charging;
+        android.view.Window w = act.getWindow();
+        if (keep) w.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // On the charger it also shows over the lock screen, like a dock.
+        if (Build.VERSION.SDK_INT >= 27) act.setShowWhenLocked(charging || (awakeMode == 3 && wireless));
+    }
+
+    private long lastRace;
+
+    /**
+     * When the app comes back to the front, re-race the server's connections (at most every 2 minutes) so
+     * a phone that came home switches from the remote route back to the faster local one.
+     */
+    void refreshConnection() {
+        long now = SystemClock.uptimeMillis();
+        if (!plexState.hasServer() || plexState.accountToken() == null || now - lastRace < 120000) return;
+        lastRace = now;
+        String serverId = plexState.serverId, account = plexState.accountToken();
+        async(() -> {
+            for (Plex.Server s : plex.servers(account)) if (s.machineId.equals(serverId)) return plex.pick(s, io);
+            return null;
+        }, (Plex.Conn c) -> {
+            if (c == null || c.uri.equals(plexState.serverUri)) return;
+            plexState.setConnection(c);
+            PlexLibrary l = library();
+            if (l != null) l.setUri(c.uri);
+        }, e -> {});
+    }
+
     void ensureLibrary() {
         if (fetchingLibrary || !plexState.hasServer() || plexState.libraryKey != null) return;
         fetchingLibrary = true;

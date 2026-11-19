@@ -58,6 +58,28 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
 
+    /** Charger on/off: Awake on Charger keeps the screen on while charging (wireless by default). */
+    private final android.content.BroadcastReceiver battery = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(android.content.Context c, android.content.Intent i) {
+            view.ctl.updateAwake(i.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0));
+        }
+    };
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        android.content.IntentFilter f = new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(battery, f, android.content.Context.RECEIVER_EXPORTED);
+        else registerReceiver(battery, f);
+    }
+
+    @Override
+    protected void onStop() {
+        try { unregisterReceiver(battery); } catch (Exception ignored) {}
+        super.onStop();
+    }
+
     @Override
     protected void onDestroy() {
         view.ctl.sound.release();

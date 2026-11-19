@@ -343,6 +343,15 @@ Roughly **6–8k lines of Java** plus asset scripts. Each milestone ends with an
     - **Download on Cell** is off by default, so downloads wait for Wi-Fi.
   - **Plays made offline:** play counts that can't reach Plex are saved and sent with the next report that gets through.
   - **Not tested yet:** Offline Only, Auto-Cache, and sending saved play counts.
+- **Fixes from your notes (v0.8.1):**
+  - **Songs skipping at the same spot or "couldn't play":** Android's built-in streaming broke on the remote connection. Its range requests got the whole file back, so it stopped at the same byte every time.
+    - Spinbox now streams through its own download (StreamSource). It reconnects and resumes, handles servers that ignore resume requests, and fetches far-ahead parts directly.
+    - The connection is re-checked when the app reopens, so it switches back to the local route at home.
+    - Tested: a ♥ Tracks song played past 0:45, and the first Akuma song past 54 s to 1:10, with no errors.
+  - **New settings:** Shuffle (On/Off) and Repeat (Off/All/One).
+  - **Stay Awake:** Off / Wireless / Charging / Always. The default is Always, which keeps the screen on while Spinbox is open; on a charger Spinbox also shows over the lock screen.
+  - **About:** now says "Made by Brandon".
+  - **Not changed:** Name That Track clips still use Android's built-in streaming.
 - **Still open:**
   - The tablet hasn't been tried.
   - **M7 (optional):** Shield TV mode.

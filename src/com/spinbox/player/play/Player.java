@@ -79,6 +79,8 @@ public final class Player {
     private Player(Context ctx) {
         this.ctx = ctx;
         downloads = Downloads.get(ctx);
+        java.io.File[] stale = new java.io.File(ctx.getCacheDir(), "stream").listFiles();
+        if (stale != null) for (java.io.File f : stale) f.delete(); // temp files from a previous run
         am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         WifiManager wm = (WifiManager) ctx.getSystemService(Context.WIFI_SERVICE);
         wifi = wm == null ? null : wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "spinbox:stream");
@@ -624,7 +626,12 @@ public final class Player {
         String url = lib == null ? null : transcode ? lib.transcodeUrl(t, kbps) : lib.directUrl(t);
         try {
             if (url == null) throw new java.io.IOException("no stream");
-            mp.setDataSource(ctx, Uri.parse(url), lib.streamHeaders());
+            // Our own download feeds the player (see StreamSource): it survives flaky remote connections.
+            java.io.File tmp = new java.io.File(new java.io.File(ctx.getCacheDir(), "stream"),
+                    t.ratingKey + "-" + (++streamSeq) + (transcode ? ".mp3" : ".part"));
+            StreamSource src = new StreamSource(url, lib.streamHeaders(), tmp);
+            sources.put(mp, src);
+            mp.setDataSource(src);
             mp.prepareAsync();
         } catch (Exception e) {
             main.post(() -> onError(mp, MediaPlayer.MEDIA_ERROR_UNKNOWN, 0));
@@ -781,10 +788,15 @@ public final class Player {
         nxtPrepared = false;
     }
 
-    private static void release(MediaPlayer mp) {
+    private final HashMap<MediaPlayer, StreamSource> sources = new HashMap<>();
+    private int streamSeq;
+
+    private void release(MediaPlayer mp) {
         if (mp == null) return;
         try { mp.reset(); } catch (Exception ignored) {}
         try { mp.release(); } catch (Exception ignored) {}
+        StreamSource src = sources.remove(mp);
+        if (src != null) bg.execute(src::close); // stops its download and deletes the temp file
     }
 
     // ---------------------------------------------------------------- audio focus

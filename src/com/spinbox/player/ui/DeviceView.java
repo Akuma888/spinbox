@@ -90,6 +90,7 @@ public final class DeviceView extends View {
         h.post(beat);
         ctl.top().onShown();
         ctl.ensureLibrary();
+        ctl.refreshConnection();
     }
 
     public void pause() {

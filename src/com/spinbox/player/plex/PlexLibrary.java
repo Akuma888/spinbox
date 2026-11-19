@@ -54,6 +54,7 @@ public final class PlexLibrary {
     }
 
     public String uri() { return uri; }
+    public void setUri(String u) { if (u != null) uri = u; }
     public String section() { return section; }
 
     // ---------------------------------------------------------------- requests

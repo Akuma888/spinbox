@@ -334,6 +334,19 @@ public final class Menus {
                     ctl.sleepOpt = (ctl.sleepOpt + 1) % opts.length;
                     ctl.player.setSleep(opts[ctl.sleepOpt]);
                 }))
+                .add(new Item("Shuffle").right(() -> ctl.player.shuffle ? "ON" : "OFF").onSelect(() -> {
+                    ctl.player.setShuffle(!ctl.player.shuffle);
+                    ctl.player.save();
+                }))
+                .add(new Item("Repeat").right(() -> ctl.player.repeat == 0 ? "OFF" : ctl.player.repeat == 1 ? "ALL" : "ONE").onSelect(() -> {
+                    ctl.player.setRepeat((ctl.player.repeat + 1) % 3);
+                    ctl.player.save();
+                }))
+                .add(new Item("Stay Awake").right(() -> new String[]{"OFF", "WIRELESS", "CHARGING", "ALWAYS"}[ctl.awakeMode]).onSelect(() -> {
+                    ctl.awakeMode = (ctl.awakeMode + 1) % 4;
+                    ctl.savePrefs();
+                    ctl.updateAwake(ctl.plugged);
+                }))
                 .add(new Item("Offline Only").right(() -> ctl.player.offlineOnly ? "ON" : "OFF").onSelect(() -> {
                     ctl.player.offlineOnly = !ctl.player.offlineOnly;
                     ctl.savePrefs();
@@ -389,6 +402,7 @@ public final class Menus {
     static Screen about(Controller ctl) {
         return new MessageScreen(ctl, "About",
                 "SPINBOX " + ctl.versionName,
+                "Made by Brandon",
                 "M5: polish",
                 "",
                 "Plex: " + (ctl.plexState.signedIn() ? ctl.plexState.username : "signed out"),
