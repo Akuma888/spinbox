@@ -403,6 +403,8 @@ public final class Menus {
         return new MessageScreen(ctl, "About",
                 "SPINBOX " + ctl.versionName,
                 "Made by Brandon",
+                "",
+                "REFRESH theme: adapted from the Rockbox theme iPod reFresh Four by Ciprian Dragu, CC BY-SA 3.0.",
                 "M5: polish",
                 "",
                 "Plex: " + (ctl.plexState.signedIn() ? ctl.plexState.username : "signed out"),

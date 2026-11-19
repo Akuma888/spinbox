@@ -19,6 +19,7 @@ public final class LoadingScreen extends Screen {
     public <T> LoadingScreen(Controller ctl, String title, String msg, Callable<T> work, Then<T> then) {
         super(ctl, PixelFont.clean(title));
         this.msg = PixelFont.clean(msg);
+        hiTitle = title;
         start = () -> ctl.async(work, r -> {
             if (ctl.top() != this) return;
             Screen next = then.apply(r);
@@ -34,6 +35,19 @@ public final class LoadingScreen extends Screen {
     }
 
     @Override public boolean animating(long now) { return error == null; }
+
+    @Override public boolean hasHi() { return true; }
+
+    @Override
+    public void drawHi(Hi h, long now) {
+        if (error != null) {
+            h.textCenter(Hi.nice(error), h.h / 2 - 22, 18, Hi.WHITE, true);
+            h.textCenter("Press Menu to go back", h.h / 2 + 4, 14, Hi.DIM, false);
+            return;
+        }
+        h.textCenter(Hi.nice(msg), h.h / 2 - 24, 18, Hi.WHITE, true);
+        h.dots(h.h / 2 + 12, now);
+    }
 
     @Override
     public void draw(Gfx g, long now) {

@@ -37,8 +37,9 @@ Run "$bt\aapt2.exe" ($link + @("$out\res.zip"))
 $sources = @(Get-ChildItem "$app\src" -Recurse -Filter *.java | ForEach-Object { $_.FullName })
 Run "$jdk\bin\javac.exe" (# --release 8 takes java.* from the JDK (android.jar's stubs lack LambdaMetafactory.metafactory, needed by lambdas)
 @('--release', '8', '-cp', $androidJar, '-nowarn', '-encoding', 'UTF-8', '-d', "$out\classes") + $sources)
-$classes = @(Get-ChildItem "$out\classes" -Recurse -Filter *.class | ForEach-Object { $_.FullName })
-Run "$bt\d8.bat" (@('--lib', $androidJar, '--min-api', '26', '--output', $out) + $classes)
+# One jar instead of hundreds of .class paths (keeps the d8 command line under Windows' length limit)
+Run "$jdk\bin\jar.exe" @('cf', "$out\classes.jar", '-C', "$out\classes", '.')
+Run "$bt\d8.bat" @('--lib', $androidJar, '--min-api', '26', '--output', $out, "$out\classes.jar")
 
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::Open("$out\base.apk", 'Update')

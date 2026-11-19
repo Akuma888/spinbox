@@ -11,6 +11,8 @@ public class ListScreen extends Screen {
 
     public static final class Item {
         public final String label;
+        /** As given (mixed case), for the REFRESH style. */
+        public final String raw;
         public final char letter;
         public boolean arrow;
         public Supplier<String> right;
@@ -19,6 +21,7 @@ public class ListScreen extends Screen {
         public Item(String label) {
             String l = PixelFont.clean(label);
             this.label = l.trim().isEmpty() ? "(UNTITLED)" : l;
+            this.raw = label == null || label.trim().isEmpty() ? "(Untitled)" : label;
             String k = this.label.startsWith("THE ") ? this.label.substring(4) : this.label;
             char c = k.isEmpty() ? '#' : k.charAt(0);
             letter = Character.isLetter(c) ? c : '#';
@@ -37,6 +40,29 @@ public class ListScreen extends Screen {
 
     public ListScreen(Controller ctl, String title) {
         super(ctl, PixelFont.clean(title));
+        hiTitle = title;
+    }
+
+    // ---- REFRESH style ----
+
+    private int topHi;
+    private boolean hiOverflow;
+
+    @Override public boolean hasHi() { return true; }
+
+    @Override
+    public void drawHi(Hi h, long now) {
+        topHi = h.list(new Hi.Rows() {
+            public int count() { return items.size(); }
+            public String label(int i) { return items.get(i).raw; }
+            public String right(int i) { return items.get(i).right == null ? null : items.get(i).right.get(); }
+            public boolean arrow(int i) { return items.get(i).arrow; }
+            public int icon(int i) {
+                Item it = items.get(i);
+                return it.arrow ? 1 : it.hold != null ? 0 : -1; // folder / audio
+            }
+        }, sel, topHi, now - selAt);
+        hiOverflow = h.overflow;
     }
 
     public ListScreen add(Item it) {
@@ -73,7 +99,7 @@ public class ListScreen extends Screen {
     }
 
     @Override
-    public boolean animating(long now) { return selOverflows; }
+    public boolean animating(long now) { return selOverflows || hiOverflow; }
 
     @Override
     public void draw(Gfx g, long now) {

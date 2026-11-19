@@ -80,7 +80,98 @@ public final class NowPlayingScreen extends Screen {
 
     @Override
     public boolean animating(long now) {
-        return overflow;
+        return overflow || hiOverflow;
+    }
+
+    // ---- REFRESH style: the theme's Now Playing layout ----
+
+    private boolean hiOverflow;
+
+    @Override public boolean hasHi() { return true; }
+
+    private static boolean lossless(Track t) {
+        if (t.partKey == null) return false;
+        String k = t.partKey.toLowerCase(java.util.Locale.US).split("\\?")[0];
+        return k.endsWith(".flac") || k.endsWith(".wav") || k.endsWith(".aif") || k.endsWith(".aiff")
+                || k.endsWith(".alac") || k.endsWith(".ape") || k.endsWith(".wv");
+    }
+
+    private static String format(Track t) {
+        if (t.partKey == null) return "";
+        String k = t.partKey.split("\\?")[0];
+        int dot = k.lastIndexOf('.');
+        return dot > k.lastIndexOf('/') ? k.substring(dot + 1).toUpperCase(java.util.Locale.US) : "";
+    }
+
+    @Override
+    public void drawHi(Hi h, long now) {
+        Player p = ctl.player;
+        if (mode != Mode.VOLUME && now - modeAt > 6000) mode = Mode.VOLUME;
+        hiOverflow = false;
+        if (!p.hasQueue()) {
+            h.textCenter("Nothing playing", h.h / 2 - 10, 18, Hi.DIM, false);
+            return;
+        }
+        Track s = p.current();
+        if (s != lastSong) { lastSong = s; songAt = now; }
+
+        // album art, rounded, left
+        float S = Math.max(70, Math.min(136, Math.min(h.w * 0.43f, h.h - 110)));
+        float ax = 13, ay = 6;
+        Bitmap art = ctl.art(s.thumb, 640);
+        if (art != null) h.roundImage(art, ax, ay, S, S, 12);
+        else {
+            h.round(ax, ay, S, S, 12, 0x33000000);
+            h.icon(0, ax + S / 2 - 24, ay + S / 2 - 24, 48);
+        }
+
+        // title / artist / album / badge / details, right
+        float tx = ax + S + 14, tw = h.w - tx - 12;
+        long since = now - songAt;
+        float y = ay + Math.max(4, S * 0.16f);
+        float tW = h.textW(s.title, 24, true), aW = h.textW(s.artist, 18, false), lW = h.textW(s.album, 15, false);
+        hiOverflow = tW > tw || aW > tw || lW > tw;
+        h.textClip(s.title, tx, y, tw, 24, Hi.WHITE, true, Hi.marquee(tW, tw, since));
+        y += 32;
+        h.textClip(s.artist, tx, y, tw, 18, Hi.WHITE, false, Hi.marquee(aW, tw, since));
+        y += 25;
+        h.textClip(s.album, tx, y, tw, 15, Hi.DIM, false, Hi.marquee(lW, tw, since));
+        y += 26;
+        if (lossless(s) && Hi.lossless != null) { h.image(Hi.lossless, tx, y, 63, 17); y += 24; }
+        String details = p.isBuffering() ? "Loading…"
+                : (format(s) + (s.year > 0 ? " · " + s.year : "") + (p.curLocal ? " · On phone" : "")).replaceFirst("^ · ", "");
+        h.textClip(details, tx, y, tw, 13, Hi.DIM, false, 0);
+        h.textClip((p.index() + 1) + " of " + p.size(), tx, y + 19, tw, 13, Hi.FAINT, false, 0);
+
+        // mode line (what the wheel controls right now)
+        String modeText = null;
+        switch (mode) {
+            case SCRUB: modeText = "Scrub"; break;
+            case RATING: {
+                int r = p.rating(s);
+                StringBuilder b = new StringBuilder();
+                for (int i = 0; i < 5; i++) b.append(i < r ? '★' : '☆');
+                modeText = b.toString();
+                break;
+            }
+            case SHUFFLE: modeText = "Shuffle: " + (p.shuffle ? "On" : "Off"); break;
+            case REPEAT: modeText = "Repeat: " + (p.repeat == 0 ? "Off" : p.repeat == 1 ? "All" : "One"); break;
+            default: if (now - volAt < 1500) modeText = "Volume " + p.volume();
+        }
+        if (modeText != null) h.textCenter(modeText, h.h - 92, 15, Hi.WHITE, true);
+
+        // progress + times
+        long dur = Math.max(1, p.duration()), pos = p.position();
+        h.progress(13, h.h - 68, h.w - 26, 5, pos / (float) dur, mode == Mode.SCRUB);
+        h.text(time(pos), 13, h.h - 58, 14, Hi.WHITE, false);
+        h.textRight("-" + time(dur - pos), h.w - 13, h.h - 58, 14, Hi.WHITE, false);
+
+        // the pill: volume / repeat / shuffle
+        float pw = 132, ph = 34, px = (h.w - pw) / 2, py = h.h - 38;
+        h.round(px, py, pw, ph, ph / 2, 0x40001A20);
+        h.frame(Hi.volume, 21, Math.round(p.volume() / 5f), px + 12, py + 3, 28, 28, 255);
+        h.frame(Hi.repeat, 4, p.repeat == 2 ? 1 : 0, px + 53, py + 7, 26, 20, p.repeat == 0 ? 90 : 255);
+        if (Hi.shuffle != null) { h.frame(Hi.shuffle, 1, 0, px + 94, py + 7, 26, 20, p.shuffle ? 255 : 90); }
     }
 
     @Override

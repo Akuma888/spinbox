@@ -13,6 +13,18 @@ public final class MessageScreen extends Screen {
         super(ctl, PixelFont.clean(title));
         this.paragraphs = new String[paragraphs.length];
         for (int i = 0; i < paragraphs.length; i++) this.paragraphs[i] = PixelFont.clean(paragraphs[i]);
+        this.raw = paragraphs.clone();
+        hiTitle = title;
+    }
+
+    private final String[] raw;
+
+    @Override public boolean hasHi() { return true; }
+
+    @Override
+    public void drawHi(Hi h, long now) {
+        int extra = h.paragraphs(raw, scroll, 16);
+        maxScroll = Math.max(maxScroll, extra);
     }
 
     @Override

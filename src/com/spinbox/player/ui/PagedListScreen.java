@@ -39,6 +39,8 @@ public final class PagedListScreen<T> extends Screen {
         total = Math.max(first.total, first.items.size());
         items = new Object[total];
         labels = new String[total];
+        raws = new String[total];
+        hiTitle = title;
         requested = new boolean[(total + PAGE - 1) / PAGE + 1];
         this.fetch = fetch;
         this.label = label;
@@ -53,9 +55,35 @@ public final class PagedListScreen<T> extends Screen {
     private void store(int start, List<T> page) {
         for (int i = 0; i < page.size() && start + i < total; i++) {
             items[start + i] = page.get(i);
-            String l = PixelFont.clean(label.of(page.get(i)));
+            String rawL = label.of(page.get(i));
+            String l = PixelFont.clean(rawL);
             labels[start + i] = l.trim().isEmpty() ? "(UNTITLED)" : l;
+            raws[start + i] = rawL == null || rawL.trim().isEmpty() ? "(Untitled)" : rawL;
         }
+    }
+
+    // ---- REFRESH style ----
+
+    private String[] raws;
+    private int topHi;
+    private boolean hiOverflow;
+
+    @Override public boolean hasHi() { return true; }
+
+    @Override
+    public void drawHi(Hi h, long now) {
+        if (total == 0) { h.textCenter("Empty", h.h / 2 - 10, 17, Hi.DIM, false); return; }
+        topHi = h.list(new Hi.Rows() {
+            public int count() { return total; }
+            public String label(int i) { return raws[i]; }
+            public String right(int i) { return null; }
+            public boolean arrow(int i) { return arrow; }
+            public int icon(int i) { return arrow ? 1 : 0; }
+        }, sel, topHi, now - selAt);
+        hiOverflow = h.overflow;
+        int rows = Math.max(1, (int) ((h.h - 6) / Hi.ROW));
+        ensure(topHi);
+        ensure(topHi + rows);
     }
 
     private void ensure(int index) {
@@ -123,7 +151,7 @@ public final class PagedListScreen<T> extends Screen {
         return Character.isLetter(c) ? c : '#';
     }
 
-    @Override public boolean animating(long now) { return selOverflows; }
+    @Override public boolean animating(long now) { return selOverflows || hiOverflow; }
 
     @Override
     public void draw(Gfx g, long now) {

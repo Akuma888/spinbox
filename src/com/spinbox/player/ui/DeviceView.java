@@ -61,6 +61,7 @@ public final class DeviceView extends View {
             q.setDither(false);
         }
         slop = 8 * getResources().getDisplayMetrics().density;
+        Hi.load(a);
         ctl = new Controller(a, this);
         setFocusable(true);
         setFocusableInTouchMode(true);
@@ -169,6 +170,9 @@ public final class DeviceView extends View {
         lc.drawBitmap(bodyBitmap(t), 0, 0, null);
         PixelFont.beginOverlays();
 
+        // REFRESH style: screens that support it are drawn at full resolution after the pixel pass.
+        Screen topNow = ctl.top(), fromNow = ctl.animFrom;
+        hiMode = t.hires && topNow.hasHi() && (fromNow == null || fromNow.hasHi());
         drawLcd(now);
 
         if (lh >= lw) { // wordmark between screen and wheel
@@ -186,8 +190,11 @@ public final class DeviceView extends View {
         dst.set(offX, offY, offX + lw * scale, offY + lh * scale);
         PixelFont.endOverlays();
         canvas.drawBitmap(low, null, dst, blit);
-        drawColorArt(canvas);
-        PixelFont.paintOverlays(canvas, offX, offY, scale);
+        if (hiMode) drawHi(canvas, now);
+        else {
+            drawColorArt(canvas);
+            PixelFont.paintOverlays(canvas, offX, offY, scale);
+        }
 
         if (ctl.needsFrame(now) || dragging) postInvalidateOnAnimation();
     }
@@ -285,6 +292,61 @@ public final class DeviceView extends View {
         canvas.drawBitmap(np.overlayArt, null, artDst, smooth);
     }
 
+    // ---- REFRESH style (full resolution) ----
+
+    private boolean hiMode;
+    private final Hi hi = new Hi();
+
+    private void drawHi(Canvas canvas, long now) {
+        float k = scale;
+        float L = offX + lcd.left * k, T = offY + lcd.top * k, PW = lcd.width() * k, PH = lcd.height() * k;
+        hi.u = PW / 320f;
+        hi.c = canvas;
+        float W = 320f, H = PH / hi.u;
+        canvas.save();
+        canvas.clipRect(L, T, L + PW, T + PH);
+        canvas.translate(L, T);
+        hi.w = W;
+        hi.h = H;
+        hi.backdrop();
+
+        Screen top = ctl.top(), from = ctl.animFrom;
+        float pr = 1;
+        if (from != null) {
+            pr = (now - ctl.animStart) / (float) Controller.ANIM_MS;
+            if (pr >= 1) { ctl.animFrom = null; from = null; }
+        }
+        int playState = ctl.player.hasQueue() ? (ctl.player.isPlaying() ? 0 : 1) : -1;
+        hi.statusBar(top.hiTitle != null ? top.hiTitle : top.title, playState, ctl.battery, ctl.charging);
+
+        canvas.save();
+        canvas.clipRect(0, Hi.STATUS * hi.u, PW, PH);
+        if (from == null) drawHiScreen(top, 0, W, H, now);
+        else {
+            float e = 1 - (1 - pr) * (1 - pr), off = W * e;
+            if (ctl.animDir > 0) { drawHiScreen(from, -off, W, H, now); drawHiScreen(top, W - off, W, H, now); }
+            else { drawHiScreen(from, off, W, H, now); drawHiScreen(top, -W + off, W, H, now); }
+        }
+        canvas.restore();
+
+        hi.w = W;
+        hi.h = H;
+        String toast = ctl.toastText(now);
+        if (toast != null) hi.toast(toast);
+        char big = ctl.bigLetter(now);
+        if (big != 0) hi.bigLetter(big);
+        canvas.restore();
+    }
+
+    private void drawHiScreen(Screen s, float dx, float W, float H, long now) {
+        hi.c.save();
+        hi.c.translate(dx * hi.u, Hi.STATUS * hi.u);
+        hi.w = W;
+        hi.h = H - Hi.STATUS;
+        s.drawHi(hi, now);
+        hi.c.restore();
+    }
+
     private void drawLcd(long now) {
         Theme t = ctl.theme;
         int x = lcd.left, y = lcd.top, w = lcd.width(), hh = lcd.height();
@@ -293,6 +355,7 @@ public final class DeviceView extends View {
         fillL(x - 4, y - 4, 1, hh + 8, t.bodyShadow);
         fillL(x - 4, y + hh + 3, w + 8, 1, t.bodyLight);
         fillL(x + w + 3, y - 4, 1, hh + 8, t.bodyLight);
+        if (hiMode) { fillL(x, y, w, hh, 0xFF000000); return; } // drawn later by drawHi
 
         lc.save();
         lc.clipRect(lcd);

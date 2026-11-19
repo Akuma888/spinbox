@@ -32,4 +32,13 @@ public abstract class Screen {
     public char letter() { return 0; }
     /** Use the whole LCD, no title bar. */
     public boolean fullScreen() { return false; }
+
+    /** Original-case title for the REFRESH style (null = derive from title). */
+    public String hiTitle;
+
+    /** True if this screen can draw itself in the full-resolution REFRESH style. */
+    public boolean hasHi() { return false; }
+
+    /** Draw in the REFRESH style into the area below the status bar (h.w x h.h units). */
+    public void drawHi(Hi h, long now) {}
 }

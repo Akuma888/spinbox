@@ -15,6 +15,8 @@ public final class Theme {
     public int bodyTex;
     /** If non-zero, the LCD background fades from lcdBg (top) to this (bottom). */
     public int lcdBg2;
+    /** Draw the screen at full resolution in the REFRESH style (ported Rockbox theme). */
+    public boolean hires;
 
     private Theme(String name) { this.name = name; }
 
@@ -30,7 +32,10 @@ public final class Theme {
     /** Translucent lime plastic with a circuit board inside, black and white LCD. */
     public static final Theme LIME = new Theme("CANDY LIME");
 
-    public static final Theme[] ALL = {BRICK, NEON, WEATHER, GRAPE, LIME};
+    /** Graphite body; the screen uses the REFRESH style (port of the Rockbox theme "iPod reFresh Four" by Ciprian Dragu, CC BY-SA 3.0). */
+    public static final Theme REFRESH = new Theme("REFRESH");
+
+    public static final Theme[] ALL = {BRICK, NEON, WEATHER, GRAPE, LIME, REFRESH};
 
     static {
         Theme t = BRICK;
@@ -82,6 +87,16 @@ public final class Theme {
         t.bezel = 0xFF111114; t.lcdBg = 0xFF0B0B0F; t.lcdInk = 0xFFF2F2F2; t.lcdDim = 0xFF8A8A92;
         t.lcdHiBg = 0xFFF2F2F2; t.lcdHiInk = 0xFF0B0B0F; t.lcdShade = 0xFF3A3A44;
         t.wordmark = 0xFFE5F7D2;
+
+        t = REFRESH;
+        t.body = 0xFF1E2124; t.bodyLight = 0xFF3A3F45; t.bodyShadow = 0xFF0E1012; t.texture = 0;
+        t.wheel = 0xFF2A2E33; t.wheelTex = 0xFF30353B; t.wheelLight = 0xFF4A5057; t.wheelShadow = 0xFF181A1D;
+        t.wheelPressed = 0xFF1C6676; t.wheelLabel = 0xFFE6EEF0;
+        t.center = 0xFF26292E; t.centerLight = 0xFF454B52; t.centerShadow = 0xFF141618;
+        t.gap = 0xFF0E1012; t.dragDot = 0xFF2592AA;
+        t.bezel = 0xFF050607; t.lcdBg = 0xFF0E3B45; t.lcdBg2 = 0xFF0B4F4A; t.lcdInk = 0xFFFFFFFF; t.lcdDim = 0xFF9FD3DC;
+        t.lcdHiBg = 0xFF2592AA; t.lcdHiInk = 0xFFFFFFFF; t.lcdShade = 0xFF1C6676;
+        t.wordmark = 0xFF4A5057; t.hires = true;
     }
 
     public static int indexOf(Theme t) {
