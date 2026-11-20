@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spinbox player drafts</title>
+<style>
+  body { margin: 0; padding: 24px; background: #15171b; color: #e8eaee; font-family: "Segoe UI", system-ui, sans-serif; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+  p.sub { margin: 0 0 16px; color: #9aa1ad; font-size: 14px; }
+  .themes { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
+  .themes button { background: #23262c; color: #d8dce3; border: 1px solid #353943; border-radius: 18px; padding: 7px 14px; font-size: 13px; cursor: pointer; }
+  .themes button.on { background: #e8eaee; color: #15171b; border-color: #e8eaee; }
+  .row { display: flex; flex-wrap: wrap; gap: 28px; }
+  .draft { display: flex; flex-direction: column; align-items: center; }
+  .draft h2 { font-size: 15px; font-weight: 600; margin: 12px 0 2px; }
+  .draft span { font-size: 12.5px; color: #9aa1ad; max-width: 280px; text-align: center; line-height: 1.45; }
+  svg { width: 290px; height: auto; display: block; }
+</style>
+</head>
+<body>
+<h1>Spinbox player: modernized drafts</h1>
+<p class="sub">Same theme colours, redrawn as smooth, sharp vector art instead of scaled-up pixels. Pick a theme to compare.</p>
+<div class="themes" id="themes"></div>
+<div class="row" id="row"></div>
+
+<script>
+const T = {
+  "REFRESH":     {body:"#1E2124",light:"#3A3F45",shadow:"#0E1012",wheel:"#2A2E33",wl:"#4A5057",ws:"#181A1D",label:"#E6EEF0",press:"#1C6676",bezel:"#050607",lcd:"#0E3B45",lcd2:"#0B4F4A",ink:"#FFFFFF",dim:"#9FD3DC",hi:"#2592AA",hiInk:"#FFFFFF",word:"#4A5057",tex:0},
+  "TAPE":        {body:"#A9ADB2",light:"#D3D6DA",shadow:"#6E7277",wheel:"#5D6166",wl:"#9FA3A8",ws:"#34373A",label:"#F0F0F0",press:"#30A1ED",bezel:"#1C1C1C",lcd:"#F6F6F4",lcd2:null,ink:"#393939",dim:"#8A8A8A",hi:"#43A9ED",hiInk:"#292929",word:"#4A4E53",tex:1},
+  "BRICK":       {body:"#2F3134",light:"#484B50",shadow:"#1B1C1E",wheel:"#3B3E43",wl:"#565A60",ws:"#25272A",label:"#B9BEC4",press:"#4C5644",bezel:"#1E2022",lcd:"#A3B18A",lcd2:null,ink:"#263020",dim:"#66744F",hi:"#3A4630",hiInk:"#B7C59C",word:"#5C6066",tex:0},
+  "NEON ARCADE": {body:"#0E0E16",light:"#2A1F3D",shadow:"#050508",wheel:"#17172A",wl:"#FF3EA5",ws:"#36E2F0",label:"#36E2F0",press:"#3A1550",bezel:"#2A1F3D",lcd:"#07142E",lcd2:null,ink:"#7FF3FF",dim:"#2F6C9A",hi:"#FF3EA5",hiInk:"#0A0A14",word:"#FF3EA5",tex:0,neon:true},
+  "WEATHER 95":  {body:"#8D939B",light:"#B9BFC6",shadow:"#5B6168",wheel:"#6E747C",wl:"#C9CED4",ws:"#474C52",label:"#16203A",press:"#2A4C8C",bezel:"#20252C",lcd:"#15266A",lcd2:"#2F5CC2",ink:"#FFC21A",dim:"#C08A22",hi:"#FFC21A",hiInk:"#101C4E",word:"#3A3F46",tex:1},
+  "CANDY GRAPE": {body:"#6B3FA0",light:"#9C72D2",shadow:"#41226B",wheel:"#DCD3EA",wl:"#FFFFFF",ws:"#A897C2",label:"#5A3388",press:"#B8A2DE",bezel:"#111114",lcd:"#0B0B0F",lcd2:null,ink:"#F2F2F2",dim:"#8A8A92",hi:"#F2F2F2",hiInk:"#0B0B0F",word:"#D8C7F0",tex:2},
+  "CANDY LIME":  {body:"#5DAE2E",light:"#92D861",shadow:"#3A7418",wheel:"#DDEBD3",wl:"#FFFFFF",ws:"#9DB98A",label:"#2F6A12",press:"#B4D99A",bezel:"#111114",lcd:"#0B0B0F",lcd2:null,ink:"#F2F2F2",dim:"#8A8A92",hi:"#F2F2F2",hiInk:"#0B0B0F",word:"#E5F7D2",tex:2}
+};
+
+function hex(h){h=h.replace("#","");return [parseInt(h.substr(0,2),16),parseInt(h.substr(2,2),16),parseInt(h.substr(4,2),16)];}
+function mix(a,b,t){const x=hex(a),y=hex(b);return "#"+x.map((v,i)=>Math.round(v+(y[i]-v)*t).toString(16).padStart(2,"0")).join("");}
+let uid=0;
+
+// ---- the screen (same in every draft) ----
+function screen(t, id, x, y, w, h, glass) {
+  const rows = ["Ring Breaker","Stack Drop","Name That Track","Orbit Defense"];
+  let s = `<defs><linearGradient id="lcd${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${t.lcd}"/><stop offset="1" stop-color="${t.lcd2||t.lcd}"/></linearGradient>
+    <clipPath id="clip${id}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6"/></clipPath></defs>
+    <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="url(#lcd${id})"/>
+    <g clip-path="url(#clip${id})" font-family="Segoe UI, Roboto, sans-serif">
+    <text x="${x+w/2}" y="${y+20}" text-anchor="middle" font-size="13" font-weight="700" fill="${t.ink}">Games</text>
+    <rect x="${x+w-30}" y="${y+10}" width="20" height="10" rx="2.5" fill="none" stroke="${t.ink}" stroke-width="1.3"/>
+    <rect x="${x+w-10}" y="${y+13}" width="2" height="4" rx="1" fill="${t.ink}"/>
+    <rect x="${x+w-28}" y="${y+12}" width="9" height="6" rx="1.2" fill="${t.ink}"/>
+    <rect x="${x}" y="${y+30}" width="${w}" height="1" fill="${t.dim}" opacity=".45"/>`;
+  rows.forEach((r,i)=>{
+    const ry = y+36+i*27, sel = i===2;
+    if (sel) s += `<rect x="${x+5}" y="${ry}" width="${w-10}" height="24" rx="6" fill="${t.hi}"/>`;
+    s += `<text x="${x+14}" y="${ry+16.5}" font-size="13.5" font-weight="${sel?700:500}" fill="${sel?t.hiInk:t.ink}">${r}</text>
+      <path d="M${x+w-20} ${ry+7.5} l5 4.5 l-5 4.5" fill="none" stroke="${sel?t.hiInk:t.dim}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+  });
+  if (glass) s += `<path d="M${x} ${y} h${w*0.62} l${-w*0.42} ${h} h${-w*0.2} z" fill="#fff" opacity=".055"/>`;
+  return s + `</g>`;
+}
+
+// ---- wheel labels as clean vector glyphs ----
+function glyphs(t, cx, cy, r, col, weight) {
+  const d = r * 0.68, sw = weight;
+  return `<g fill="${col}" stroke="none">
+    <text x="${cx}" y="${cy-d+5}" text-anchor="middle" font-family="Segoe UI, Roboto, sans-serif" font-size="13" font-weight="700" letter-spacing="1.6">MENU</text>
+    <g transform="translate(${cx-d},${cy})"><rect x="-10" y="-6.5" width="${sw}" height="13" rx="1"/><path d="M0 -6.5 L-8 0 L0 6.5 Z"/><path d="M8 -6.5 L0 0 L8 6.5 Z"/></g>
+    <g transform="translate(${cx+d},${cy})"><rect x="${10-sw}" y="-6.5" width="${sw}" height="13" rx="1"/><path d="M0 -6.5 L8 0 L0 6.5 Z"/><path d="M-8 -6.5 L0 0 L-8 6.5 Z"/></g>
+    <g transform="translate(${cx},${cy+d})"><path d="M-10 -6.5 L-1 0 L-10 6.5 Z"/><rect x="2" y="-6.5" width="${sw}" height="13" rx="1"/><rect x="${4+sw}" y="-6.5" width="${sw}" height="13" rx="1"/></g>
+  </g>`;
+}
+
+// Draft A: clean & flat
+function draftA(t) {
+  const id = ++uid, W=300, H=620, cx=150, cy=448, R=118, C=42;
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="b${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${mix(t.body,t.light,.28)}"/><stop offset=".5" stop-color="${t.body}"/><stop offset="1" stop-color="${mix(t.body,t.shadow,.35)}"/></linearGradient>
+    <filter id="sh${id}" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#000" flood-opacity=".28"/></filter>
+  </defs>
+  <rect x="4" y="4" width="${W-8}" height="${H-8}" rx="36" fill="url(#b${id})" stroke="${t.shadow}" stroke-width="1.5"/>
+  <rect x="5.5" y="5.5" width="${W-11}" height="${H-11}" rx="34.5" fill="none" stroke="${t.light}" stroke-opacity=".5" stroke-width="1"/>
+  <rect x="22" y="24" width="256" height="236" rx="14" fill="${t.bezel}"/>
+  ${screen(t, id, 30, 32, 240, 220, false)}
+  <text x="${cx}" y="300" text-anchor="middle" font-family="Segoe UI, Roboto, sans-serif" font-size="15" font-weight="600" letter-spacing="6" fill="${t.word}">SPINBOX</text>
+  <circle cx="${cx}" cy="${cy}" r="${R}" fill="${t.wheel}" stroke="${t.neon?t.wl:t.ws}" stroke-width="${t.neon?2:1.2}" filter="url(#sh${id})"/>
+  <circle cx="${cx}" cy="${cy}" r="${C}" fill="${mix(t.wheel,t.wl,.18)}" stroke="${t.neon?t.ws:t.ws}" stroke-width="1.2"/>
+  ${glyphs(t, cx, cy, R, t.label, 2.6)}
+  </svg>`;
+}
+
+// Draft B: polished (metal / glossy plastic), glass screen, dished wheel
+function draftB(t) {
+  const id = ++uid, W=300, H=620, cx=150, cy=448, R=118, C=42;
+  const brushed = t.tex===1 ? `<pattern id="br${id}" width="300" height="3" patternUnits="userSpaceOnUse"><rect width="300" height="1" y="1" fill="#fff" opacity=".045"/></pattern>` : "";
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="b${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${mix(t.body,t.light,.55)}"/><stop offset=".45" stop-color="${t.body}"/><stop offset="1" stop-color="${mix(t.body,t.shadow,.55)}"/></linearGradient>
+    <linearGradient id="sheen${id}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity="${t.tex===2?.18:.09}"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="bz${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${mix(t.bezel,'#000000',.4)}"/><stop offset="1" stop-color="${mix(t.bezel,t.light,.25)}"/></linearGradient>
+    <linearGradient id="dish${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${t.neon?t.wheel:mix(t.wheel,t.ws,.55)}"/><stop offset="1" stop-color="${t.neon?t.wheel:mix(t.wheel,t.wl,.45)}"/></linearGradient>
+    <radialGradient id="btn${id}" cx=".38" cy=".3" r=".85"><stop offset="0" stop-color="${mix(t.wheel,t.wl,.55)}"/><stop offset="1" stop-color="${mix(t.wheel,t.ws,.25)}"/></radialGradient>
+    <filter id="sh${id}" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#000" flood-opacity=".35"/></filter>
+    ${brushed}
+  </defs>
+  <rect x="4" y="4" width="${W-8}" height="${H-8}" rx="38" fill="url(#b${id})" stroke="${t.shadow}" stroke-width="1.5"/>
+  ${brushed ? `<rect x="4" y="4" width="${W-8}" height="${H-8}" rx="38" fill="url(#br${id})"/>` : ""}
+  <path d="M40 4 L150 4 L20 ${H*0.55} L4 ${H*0.55} L4 40 Q4 4 40 4 Z" fill="url(#sheen${id})"/>
+  <rect x="5.5" y="5.5" width="${W-11}" height="${H-11}" rx="36.5" fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1"/>
+  <rect x="20" y="22" width="260" height="240" rx="15" fill="url(#bz${id})"/>
+  <rect x="20.5" y="22.5" width="259" height="239" rx="14.5" fill="none" stroke="#fff" stroke-opacity=".12"/>
+  ${screen(t, id, 30, 32, 240, 220, true)}
+  <text x="${cx}" y="301" text-anchor="middle" font-family="Segoe UI, Roboto, sans-serif" font-size="15" font-weight="700" letter-spacing="6" fill="#fff" fill-opacity=".18">SPINBOX</text>
+  <text x="${cx}" y="300" text-anchor="middle" font-family="Segoe UI, Roboto, sans-serif" font-size="15" font-weight="700" letter-spacing="6" fill="${t.word}">SPINBOX</text>
+  <circle cx="${cx}" cy="${cy}" r="${R+3}" fill="${mix(t.body,t.shadow,.4)}" opacity=".6"/>
+  <circle cx="${cx}" cy="${cy}" r="${R}" fill="url(#dish${id})" filter="url(#sh${id})"/>
+  <circle cx="${cx}" cy="${cy}" r="${R-1}" fill="none" stroke="${t.neon?t.wl:'#fff'}" stroke-opacity="${t.neon?.9:.25}" stroke-width="${t.neon?2:1}"/>
+  ${t.neon ? `<circle cx="${cx}" cy="${cy}" r="${R+2}" fill="none" stroke="${t.wl}" stroke-opacity=".25" stroke-width="5"/>` : ""}
+  <circle cx="${cx}" cy="${cy}" r="${C+2}" fill="${mix(t.wheel,t.ws,.6)}"/>
+  <circle cx="${cx}" cy="${cy}" r="${C}" fill="url(#btn${id})"/>
+  <circle cx="${cx}" cy="${cy}" r="${C-0.8}" fill="none" stroke="#fff" stroke-opacity=".3"/>
+  <g transform="translate(0,1)" opacity=".35">${glyphs(t, cx, cy, R, t.neon?'#000':mix(t.wheel,'#ffffff',.5), 2.6)}</g>
+  ${glyphs(t, cx, cy, R, t.label, 2.6)}
+  </svg>`;
+}
+
+// Draft C: soft matte (raised wheel, inset screen, light from the top left)
+function draftC(t) {
+  const id = ++uid, W=300, H=620, cx=150, cy=448, R=116, C=40;
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <filter id="raise${id}" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="-5" dy="-5" stdDeviation="6" flood-color="${t.light}" flood-opacity=".75"/>
+      <feDropShadow dx="6" dy="7" stdDeviation="7" flood-color="${t.shadow}" flood-opacity=".9"/>
+    </filter>
+    <radialGradient id="cin${id}" cx=".62" cy=".7" r=".8"><stop offset="0" stop-color="${mix(t.wheel,t.wl,.25)}"/><stop offset="1" stop-color="${mix(t.wheel,t.ws,.45)}"/></radialGradient>
+    <linearGradient id="ins${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${t.shadow}"/><stop offset="1" stop-color="${t.light}"/></linearGradient>
+  </defs>
+  <rect x="4" y="4" width="${W-8}" height="${H-8}" rx="44" fill="${t.body}"/>
+  <rect x="4.75" y="4.75" width="${W-9.5}" height="${H-9.5}" rx="43" fill="none" stroke="url(#ins${id})" stroke-opacity=".0"/>
+  <rect x="19" y="21" width="262" height="242" rx="18" fill="url(#ins${id})" opacity=".9"/>
+  <rect x="22" y="24" width="256" height="236" rx="16" fill="${t.bezel}"/>
+  ${screen(t, id, 30, 32, 240, 220, false)}
+  <text x="${cx}" y="301" text-anchor="middle" font-family="Segoe UI, Roboto, sans-serif" font-size="13" font-weight="600" letter-spacing="8" fill="${t.word}">SPINBOX</text>
+  <circle cx="${cx}" cy="${cy}" r="${R}" fill="${t.wheel}" filter="url(#raise${id})"/>
+  ${t.neon ? `<circle cx="${cx}" cy="${cy}" r="${R-1}" fill="none" stroke="${t.wl}" stroke-opacity=".7" stroke-width="1.5"/>` : ""}
+  <circle cx="${cx}" cy="${cy}" r="${C+1.5}" fill="url(#ins${id})" opacity=".8"/>
+  <circle cx="${cx}" cy="${cy}" r="${C}" fill="url(#cin${id})"/>
+  ${glyphs(t, cx, cy, R, t.label, 2.2)}
+  </svg>`;
+}
+
+const drafts = [
+  ["A · Clean", "Flat, crisp shapes with a gentle top-to-bottom shade. Closest to today, just sharp.", draftA],
+  ["B · Polished", "Glossy or brushed finish, glass screen with a reflection, dished wheel, convex button.", draftB],
+  ["C · Soft matte", "Matte body, the wheel raised off it with soft light and shadow, screen set in.", draftC]
+];
+
+function show(name) {
+  const t = T[name];
+  document.querySelectorAll(".themes button").forEach(b => b.classList.toggle("on", b.dataset.t === name));
+  document.getElementById("row").innerHTML = drafts.map(d =>
+    `<div class="draft">${d[2](t)}<h2>${d[0]}</h2><span>${d[1]}</span></div>`).join("");
+}
+
+const bar = document.getElementById("themes");
+Object.keys(T).forEach(n => {
+  const b = document.createElement("button");
+  b.textContent = n; b.dataset.t = n; b.onclick = () => show(n);
+  bar.appendChild(b);
+});
+show("REFRESH");
+</script>
+</body>
+</html>

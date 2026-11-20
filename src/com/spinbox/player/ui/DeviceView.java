@@ -17,8 +17,9 @@ import android.view.View;
 import java.util.Collections;
 
 /**
- * The whole device: body, LCD and click wheel, drawn into a small bitmap and scaled up with
- * nearest-neighbour so every pixel is chunky. Also turns touches on the wheel into ticks and presses.
+ * The whole device. The LCD's contents are drawn into a small bitmap and scaled up with nearest-neighbour
+ * so every pixel is chunky; the player around it (body, glass, wheel) is drawn at full resolution by
+ * Chrome. Also turns touches on the wheel into ticks and presses.
  */
 public final class DeviceView extends View {
     public final Controller ctl;
@@ -35,8 +36,6 @@ public final class DeviceView extends View {
     // wheel geometry (logical pixels)
     private float wcx, wcy;
     private int wR, wIn, wC, wheelLeft, wheelTop, wheelSize;
-    private Bitmap wheelBmp;
-    private boolean wheelDirty = true;
     private Controller.Btn pressed;
 
     // touch state
@@ -108,7 +107,6 @@ public final class DeviceView extends View {
     }
 
     void themeChanged() {
-        wheelDirty = true;
         invalidate();
     }
 
@@ -125,7 +123,6 @@ public final class DeviceView extends View {
         low = Bitmap.createBitmap(lw, lh, Bitmap.Config.ARGB_8888);
         lc = new Canvas(low);
         layoutDevice();
-        wheelDirty = true;
         if (Build.VERSION.SDK_INT >= 29) {
             Rect r = new Rect(offX + wheelLeft * scale, offY + wheelTop * scale,
                     offX + (wheelLeft + wheelSize) * scale, offY + (wheelTop + wheelSize) * scale);
@@ -167,7 +164,6 @@ public final class DeviceView extends View {
         if (low == null) return;
         long now = SystemClock.uptimeMillis();
         Theme t = ctl.theme;
-        lc.drawBitmap(bodyBitmap(t), 0, 0, null);
         PixelFont.beginOverlays();
 
         // REFRESH style: screens that support it are drawn at full resolution after the pixel pass.
@@ -176,29 +172,35 @@ public final class DeviceView extends View {
         if (fromNow != null && (topNow.drawsFull() || fromNow.drawsFull())) { ctl.animFrom = null; fromNow = null; }
         fullMode = topNow.drawsFull();
         hiMode = !fullMode && t.hires && topNow.hasHi() && (fromNow == null || fromNow.hasHi());
-        drawLcd(now);
-
-        if (lh >= lw) { // wordmark between screen and wheel
-            String mark = "SPINBOX";
-            int y = (lcd.bottom + 3 + wheelTop) / 2 - 3;
-            g.c = lc; g.t = t;
-            g.text(mark, (lw - PixelFont.width(mark)) / 2, y, t.wordmark);
-        }
-
-        if (wheelDirty) renderWheel();
-        lc.drawBitmap(wheelBmp, wheelLeft, wheelTop, blit);
-        drawWheelLabels(t);
-
-        canvas.drawColor(t.body);
-        dst.set(offX, offY, offX + lw * scale, offY + lh * scale);
+        drawLcd(now); // the screen's contents, on the pixel grid
         PixelFont.endOverlays();
-        canvas.drawBitmap(low, null, dst, blit);
+
+        // the player itself, at full resolution
+        float s = scale;
+        float cx = offX + wcx * s, cy = offY + wcy * s;
+        screenR.set(offX + lcd.left * s, offY + lcd.top * s, offX + lcd.right * s, offY + lcd.bottom * s);
+        bezelR.set(screenR);
+        bezelR.inset(-5 * s, -5 * s);
+        float markY = lh >= lw ? (bezelR.bottom + offY + wheelTop * s) / 2 : -1;
+        chrome.body(canvas, t, getWidth(), getHeight(), bezelR, s, markY, cx, cy, wR * s, wC * s);
+
+        // the screen, with softly rounded corners
+        float sr = 2.5f * s;
+        canvas.save();
+        clip.reset();
+        clip.addRoundRect(screenR, sr, sr, android.graphics.Path.Direction.CW);
+        canvas.clipPath(clip);
+        dst.set(offX + lcd.left * scale, offY + lcd.top * scale, offX + lcd.right * scale, offY + lcd.bottom * scale);
+        canvas.drawBitmap(low, lcd, dst, blit);
         if (fullMode) drawFull(canvas, now);
         else if (hiMode) drawHi(canvas, now);
         else {
             drawColorArt(canvas);
             PixelFont.paintOverlays(canvas, offX, offY, scale);
         }
+        canvas.restore();
+        chrome.glass(canvas, screenR, sr);
+        chrome.wheel(canvas, t, cx, cy, wR * s, wIn * s, wC * s, s, pressed, dragging, dragAng);
 
         // Pace redraws: slides and drags follow the display; marquees, reels and the like tick slower so
         // the full-resolution skins don't load the CPU (that starved playback into stuttering).
@@ -213,55 +215,14 @@ public final class DeviceView extends View {
 
     private final Runnable frameTick = this::invalidate;
 
-    // ---- cached body and LCD backgrounds (textures are per-pixel, so build them once per theme/size) ----
+    private final Chrome chrome = new Chrome();
+    private final android.graphics.RectF screenR = new android.graphics.RectF(), bezelR = new android.graphics.RectF();
+    private final android.graphics.Path clip = new android.graphics.Path();
 
-    private Bitmap bodyBmp, lcdBgBmp;
-    private String bodyKey, lcdKey;
+    // ---- cached LCD background (dithered per pixel, so built once per theme/size) ----
 
-    private Bitmap bodyBitmap(Theme t) {
-        String key = t.name + lw + "x" + lh;
-        if (key.equals(bodyKey) && bodyBmp != null) return bodyBmp;
-        bodyKey = key;
-        int[] px = new int[lw * lh];
-        java.util.Arrays.fill(px, t.body);
-        java.util.Random r = new java.util.Random(7);
-        if (t.texture == 1) { // brushed steel: long faint horizontal streaks
-            for (int y = 0; y < lh; y++) {
-                int x = r.nextInt(lw);
-                while (x < lw) {
-                    int len = 6 + r.nextInt(40);
-                    int c = r.nextInt(3) == 0 ? t.bodyLight : t.bodyTex;
-                    for (int i = 0; i < len && x + i < lw; i++) if (r.nextInt(4) != 0) px[y * lw + x + i] = c;
-                    x += len + 8 + r.nextInt(50);
-                }
-            }
-        } else if (t.texture == 2) { // circuit board under tinted plastic: traces with pads
-            for (int n = 0; n < lw * lh / 260; n++) {
-                int x = r.nextInt(lw), y = r.nextInt(lh);
-                int steps = 2 + r.nextInt(3);
-                for (int s = 0; s < steps; s++) {
-                    boolean horiz = (s % 2 == 0) == r.nextBoolean();
-                    int len = 4 + r.nextInt(18), dir = r.nextBoolean() ? 1 : -1;
-                    for (int i = 0; i < len; i++) {
-                        if (x < 0 || y < 0 || x >= lw || y >= lh) break;
-                        px[y * lw + x] = t.bodyTex;
-                        if (horiz) x += dir; else y += dir;
-                    }
-                }
-                for (int dy = 0; dy < 2; dy++)
-                    for (int dx = 0; dx < 2; dx++) {
-                        int xx = x + dx, yy = y + dy;
-                        if (xx >= 0 && yy >= 0 && xx < lw && yy < lh) px[yy * lw + xx] = t.bodyLight;
-                    }
-            }
-        }
-        for (int x = 0; x < lw; x++) { px[x] = t.bodyLight; px[(lh - 1) * lw + x] = t.bodyShadow; }
-        for (int y = 0; y < lh; y++) { px[y * lw] = t.bodyLight; px[y * lw + lw - 1] = t.bodyShadow; }
-        if (bodyBmp == null || bodyBmp.getWidth() != lw || bodyBmp.getHeight() != lh)
-            bodyBmp = Bitmap.createBitmap(lw, lh, Bitmap.Config.ARGB_8888);
-        bodyBmp.setPixels(px, 0, lw, 0, 0, lw, lh);
-        return bodyBmp;
-    }
+    private Bitmap lcdBgBmp;
+    private String lcdKey;
 
     /** Vertical gradient lcdBg -> lcdBg2, ordered-dithered between the two so it stays chunky. */
     private Bitmap lcdBitmap(Theme t, int w, int hh) {
@@ -570,61 +531,6 @@ public final class DeviceView extends View {
         return Controller.Btn.PREV;
     }
 
-    /** Per-pixel wheel: bevelled ring with dithered texture, a gap, and a bevelled center button. */
-    private void renderWheel() {
-        Theme t = ctl.theme;
-        wheelDirty = false;
-        if (wheelBmp == null || wheelBmp.getWidth() != wheelSize)
-            wheelBmp = Bitmap.createBitmap(wheelSize, wheelSize, Bitmap.Config.ARGB_8888);
-        int[] px = new int[wheelSize * wheelSize];
-        float c = wheelSize / 2f;
-        for (int y = 0; y < wheelSize; y++) {
-            for (int x = 0; x < wheelSize; x++) {
-                float dx = x + 0.5f - c, dy = y + 0.5f - c;
-                float d = (float) Math.sqrt(dx * dx + dy * dy);
-                int col = 0;
-                if (d <= wR) {
-                    float nx = d > 0 ? dx / d : 0, ny = d > 0 ? dy / d : 0;
-                    float lit = -(nx + ny) * 0.7071f; // light from top-left
-                    if (d > wIn) {
-                        boolean isPressed = pressed != null && pressed != Controller.Btn.SELECT && zoneAt(dx, dy) == pressed;
-                        int base = isPressed ? t.wheelPressed : t.wheel;
-                        if (d > wR - 2) col = lit > 0.25f ? t.wheelLight : lit < -0.25f ? t.wheelShadow : base;
-                        else if (d < wIn + 2) col = lit > 0.25f ? t.wheelShadow : lit < -0.25f ? t.wheelLight : base;
-                        else {
-                            float tv = (1 - dy / wR) / 2; // lighter toward the top
-                            col = BAYER[(y & 3) * 4 + (x & 3)] < tv * 5 && !isPressed ? t.wheelTex : base;
-                        }
-                    } else if (d > wC) {
-                        col = t.gap;
-                    } else {
-                        boolean isPressed = pressed == Controller.Btn.SELECT;
-                        int base = isPressed ? t.wheelPressed : t.center;
-                        if (d > wC - 2) col = (lit > 0.25f) != isPressed ? t.centerLight : lit < -0.25f || isPressed ? t.centerShadow : base;
-                        else col = base;
-                    }
-                }
-                px[y * wheelSize + x] = col;
-            }
-        }
-        wheelBmp.setPixels(px, 0, wheelSize, 0, 0, wheelSize, wheelSize);
-    }
-
-    private void drawWheelLabels(Theme t) {
-        g.c = lc;
-        g.t = t;
-        float mid = (wR + wIn) / 2f;
-        int cx = Math.round(wcx), cy = Math.round(wcy), m = Math.round(mid);
-        String menu = "MENU";
-        g.text(menu, cx - PixelFont.width(menu) / 2, cy - m - 3, t.wheelLabel);
-        g.icon(Glyph.NEXT, cx + m - 4, cy - 3, t.wheelLabel);
-        g.icon(Glyph.PREV, cx - m - 4, cy - 3, t.wheelLabel);
-        g.icon(Glyph.PLAYPAUSE, cx - 5, cy + m - 3, t.wheelLabel);
-        if (dragging) {
-            int dx = (int) Math.round(wcx + Math.cos(dragAng) * mid), dy = (int) Math.round(wcy + Math.sin(dragAng) * mid);
-            fillL(dx - 1, dy - 1, 3, 3, t.dragDot);
-        }
-    }
 
     // ---------------------------------------------------------------- input
 
@@ -652,7 +558,7 @@ public final class DeviceView extends View {
     private void setPressed(Controller.Btn b) {
         if (pressed != b) {
             pressed = b;
-            wheelDirty = true;
+            invalidate();
         }
     }
 
