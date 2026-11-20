@@ -18,7 +18,7 @@ import java.util.Map;
  * from what's arrived, waiting when it's ahead. Reads far beyond the download (an MP3's tag at the end,
  * a seek) are fetched directly with a small ranged request.
  */
-final class StreamSource extends MediaDataSource {
+public final class StreamSource extends MediaDataSource {
     private static final long FAR = 512 * 1024;
 
     private final String url;
@@ -31,7 +31,7 @@ final class StreamSource extends MediaDataSource {
     private long tailPos = -1;
     private byte[] tail;
 
-    StreamSource(String url, Map<String, String> headers, File file) throws IOException {
+    public StreamSource(String url, Map<String, String> headers, File file) throws IOException {
         this.url = url;
         this.headers = headers;
         this.file = file;

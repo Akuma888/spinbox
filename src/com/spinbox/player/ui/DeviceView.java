@@ -172,7 +172,10 @@ public final class DeviceView extends View {
 
         // REFRESH style: screens that support it are drawn at full resolution after the pixel pass.
         Screen topNow = ctl.top(), fromNow = ctl.animFrom;
-        hiMode = t.hires && topNow.hasHi() && (fromNow == null || fromNow.hasHi());
+        // full-resolution screens (games) don't slide: they just appear
+        if (fromNow != null && (topNow.drawsFull() || fromNow.drawsFull())) { ctl.animFrom = null; fromNow = null; }
+        fullMode = topNow.drawsFull();
+        hiMode = !fullMode && t.hires && topNow.hasHi() && (fromNow == null || fromNow.hasHi());
         drawLcd(now);
 
         if (lh >= lw) { // wordmark between screen and wheel
@@ -190,7 +193,8 @@ public final class DeviceView extends View {
         dst.set(offX, offY, offX + lw * scale, offY + lh * scale);
         PixelFont.endOverlays();
         canvas.drawBitmap(low, null, dst, blit);
-        if (hiMode) drawHi(canvas, now);
+        if (fullMode) drawFull(canvas, now);
+        else if (hiMode) drawHi(canvas, now);
         else {
             drawColorArt(canvas);
             PixelFont.paintOverlays(canvas, offX, offY, scale);
@@ -392,6 +396,28 @@ public final class DeviceView extends View {
         hi.c.restore();
     }
 
+    private boolean fullMode;
+
+    /** A screen that paints the whole LCD itself (the games), then any toast on top. */
+    private void drawFull(Canvas canvas, long now) {
+        float k = scale;
+        float L = offX + lcd.left * k, T = offY + lcd.top * k, PW = lcd.width() * k, PH = lcd.height() * k;
+        canvas.save();
+        canvas.clipRect(L, T, L + PW, T + PH);
+        canvas.translate(L, T);
+        ctl.top().drawFull(canvas, PW, PH, now);
+        String toast = ctl.toastText(now);
+        if (toast != null) {
+            hi.c = canvas;
+            hi.u = PW / 320f;
+            hi.w = 320;
+            hi.h = PH / hi.u;
+            hi.setStyle(false);
+            hi.toast(toast);
+        }
+        canvas.restore();
+    }
+
     private void drawHi(Canvas canvas, long now) {
         if (ctl.theme.tapeSkin) { drawTape(canvas, now); return; }
         float k = scale;
@@ -451,7 +477,7 @@ public final class DeviceView extends View {
         fillL(x - 4, y - 4, 1, hh + 8, t.bodyShadow);
         fillL(x - 4, y + hh + 3, w + 8, 1, t.bodyLight);
         fillL(x + w + 3, y - 4, 1, hh + 8, t.bodyLight);
-        if (hiMode) { fillL(x, y, w, hh, 0xFF000000); return; } // drawn later by drawHi
+        if (hiMode || fullMode) { fillL(x, y, w, hh, 0xFF000000); return; } // drawn later at full resolution
 
         lc.save();
         lc.clipRect(lcd);

@@ -43,4 +43,10 @@ public abstract class Screen {
 
     /** Draw in the REFRESH style into the area below the status bar (h.w x h.h units). */
     public void drawHi(Hi h, long now) {}
+
+    /** True if this screen paints the whole LCD itself at full resolution (the games), in every theme. */
+    public boolean drawsFull() { return false; }
+
+    /** Paint the LCD: the canvas is translated and clipped to it; pw x ph are its size in pixels. */
+    public void drawFull(android.graphics.Canvas c, float pw, float ph, long now) {}
 }

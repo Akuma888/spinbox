@@ -384,6 +384,14 @@ public final class PlexLibrary {
                 + "&session=" + java.util.UUID.randomUUID();
     }
 
+    /**
+     * A game clip: an MP3 the server starts making offsetSec into the song, so the sound begins
+     * right away instead of after seeking through the original file.
+     */
+    public String clipUrl(Track t, int offsetSec, int kbps) {
+        return transcodeUrl(t, kbps) + "&offset=" + offsetSec;
+    }
+
     /** Album art, resized by the server to about px square. */
     public Bitmap art(String thumb, int px) throws IOException {
         String path = "/photo/:/transcode?width=" + px + "&height=" + px + "&minSize=1&upscale=1&url=" + Uri.encode(thumb);

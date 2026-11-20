@@ -1,25 +1,24 @@
 package com.spinbox.player.games;
 
 import com.spinbox.player.ui.Controller;
-import com.spinbox.player.ui.Gfx;
-import com.spinbox.player.ui.Glyph;
 
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.Random;
 
 /**
- * Orbit Defense: your turret sits in the middle; pixel invaders drift in from the edge. Spin the wheel
+ * Orbit Defense: your turret sits in the middle; invaders drift in from the edge. Spin the wheel
  * to aim (it follows your finger around the ring), Select fires, hold Select for a big piercing shot.
  * Waves add splitters, shielded and zig-zagging invaders; every fifth wave brings a boss.
  * World units: the arena radius is 100.
  */
 public final class OrbitDefense extends GameScreen {
-    private static final float R = 100, TURRET = 7;
+    private static final float R = 100, TURRET = 7, CELL = 1.3f;
     private static final int BASIC = 0, SPLITTER = 1, SHIELD = 2, ZIGZAG = 3, BOSS = 4, MINI = 5;
+    private static final int[] COLORS = {0xFF7CFF9B, 0xFFFFB04D, 0xFF6FB6FF, 0xFFC77DFF, 0xFFFF4D6D, 0xFFFFE066};
 
     private static final class Foe {
-        int kind, hp;
+        int kind, hp, maxHp;
         float a, r, speed, size, phase, spawnT, flash;
     }
 
@@ -28,6 +27,8 @@ public final class OrbitDefense extends GameScreen {
         boolean big;
         int pierce;
     }
+
+    private static final class Wave { float x, y, t, max; int color; }
 
     private static final String[][] SPRITES = {
             {"..#..", ".###.", "#####", ".###.", "..#.."},          // basic
@@ -41,17 +42,22 @@ public final class OrbitDefense extends GameScreen {
     private final Random rnd = new Random();
     private final ArrayList<Foe> foes = new ArrayList<>();
     private final ArrayList<Shot> shots = new ArrayList<>();
+    private final ArrayList<Wave> waves = new ArrayList<>();
     private float aim = (float) (-Math.PI / 2);
     private int wave, lives, toSpawn;
-    private float spawnT, spawnGap, fireCd, chargeCd, bannerT;
+    private float spawnT, spawnGap, fireCd, chargeCd, bannerT, recoil;
+    private float cx = 160, cy = 110, k = 1;
 
     public OrbitDefense(Controller ctl) {
         super(ctl, "ORBIT DEFENSE", "orbitdefense");
     }
 
+    @Override protected int accent() { return 0xFFC77DFF; }
+    @Override protected int accent2() { return 0xFF36E2FF; }
+
     @Override
     protected String[] howTo() {
-        return new String[]{"SPIN TO AIM, SELECT FIRES", "HOLD SELECT: BIG SHOT", "BOSS EVERY 5 WAVES"};
+        return new String[]{"Spin to aim, Select fires", "Hold Select for a big piercing shot", "A boss every fifth wave"};
     }
 
     @Override
@@ -60,6 +66,7 @@ public final class OrbitDefense extends GameScreen {
         lives = 3;
         foes.clear();
         shots.clear();
+        waves.clear();
         chargeCd = 0;
         nextWave();
     }
@@ -69,14 +76,14 @@ public final class OrbitDefense extends GameScreen {
         toSpawn = 4 + 2 * wave;
         spawnGap = Math.max(0.35f, 1.4f - wave * 0.08f);
         spawnT = 1.2f;
-        bannerT = 1.5f;
+        bannerT = 1.6f;
         if (wave % 5 == 0) {
             Foe b = new Foe();
             b.kind = BOSS;
             b.a = rnd.nextFloat() * 6.283f;
             b.r = R + 6;
             b.speed = 3.5f + wave * 0.15f;
-            b.hp = 10 + wave * 2;
+            b.hp = b.maxHp = 10 + wave * 2;
             b.size = 9;
             foes.add(b);
         }
@@ -104,6 +111,7 @@ public final class OrbitDefense extends GameScreen {
         fire(true);
         chargeCd = 3f;
         thump();
+        shake(3);
         sfx(0.55f);
     }
 
@@ -117,6 +125,20 @@ public final class OrbitDefense extends GameScreen {
         s.big = big;
         s.pierce = big ? 6 : 1;
         shots.add(s);
+        recoil = big ? 1 : 0.5f;
+        parts.sparks(fx(s.x), fy(s.y), big ? 10 : 4, big ? 0xFFFF7AF0 : 0xFF9BF3FF, 70, 0.2f);
+    }
+
+    private float fx(float x) { return cx + x * k; }
+    private float fy(float y) { return cy + y * k; }
+
+    private void boom(float wx, float wy, int color, float scale) {
+        float x = fx(wx), y = fy(wy);
+        parts.burst(x, y, (int) (14 * scale), color, 70 * scale, 0.7f, 2.2f, 0);
+        parts.sparks(x, y, (int) (6 * scale), 0xFFFFFFFF, 100 * scale, 0.3f);
+        Wave w = new Wave();
+        w.x = x; w.y = y; w.max = 16 * scale; w.color = color;
+        waves.add(w);
     }
 
     // ---- simulation ----
@@ -127,15 +149,28 @@ public final class OrbitDefense extends GameScreen {
         f.a = a;
         f.r = r;
         f.speed = 9 + wave * 1.3f + (kind == ZIGZAG ? 4 : 0) + (kind == MINI ? 6 : 0);
-        f.hp = kind == SHIELD ? 3 : 1;
+        f.hp = f.maxHp = kind == SHIELD ? 3 : 1;
         f.size = kind == MINI ? 3 : 5;
         f.phase = rnd.nextFloat() * 6.283f;
         foes.add(f);
         return f;
     }
 
+    private Foe mini(Foe from, float da, float speed) {
+        Foe m = new Foe();
+        m.kind = MINI; m.a = from.a + da; m.r = from.r; m.speed = speed; m.hp = m.maxHp = 1; m.size = 3;
+        m.phase = rnd.nextFloat() * 6.283f;
+        return m;
+    }
+
     @Override
     protected void update(float dt) {
+        for (Iterator<Wave> it = waves.iterator(); it.hasNext(); ) {
+            Wave w = it.next();
+            w.t += dt;
+            if (w.t > 0.45f) it.remove();
+        }
+        recoil = Math.max(0, recoil - dt * 6);
         if (state != State.PLAYING) return;
         bannerT -= dt;
         fireCd -= dt;
@@ -157,14 +192,15 @@ public final class OrbitDefense extends GameScreen {
             if (f.kind == ZIGZAG) { f.phase += dt * 4; f.a += (float) Math.sin(f.phase) * dt * 1.1f; }
             if (f.kind == BOSS && (f.spawnT -= dt) <= 0) {
                 f.spawnT = 2.2f;
-                Foe m = new Foe();
-                m.kind = MINI; m.a = f.a + (rnd.nextFloat() - 0.5f) * 0.6f; m.r = f.r; m.speed = 16 + wave; m.hp = 1; m.size = 3;
-                born.add(m);
+                born.add(mini(f, (rnd.nextFloat() - 0.5f) * 0.6f, 16 + wave));
             }
             if (f.r <= TURRET + f.size * 0.5f) {
                 it.remove();
                 lives--;
                 thump();
+                shake(7);
+                flash(0xFFFF2D55);
+                boom((float) Math.cos(f.a) * f.r, (float) Math.sin(f.a) * f.r, 0xFFFF4D6D, 1.4f);
                 if (ctl.gameSounds) ctl.sound.boom();
                 if (lives <= 0) { gameOver(); return; }
             }
@@ -176,100 +212,159 @@ public final class OrbitDefense extends GameScreen {
             Shot s = it.next();
             s.x += s.vx * dt;
             s.y += s.vy * dt;
-            if (s.x * s.x + s.y * s.y > (R + 8) * (R + 8)) { it.remove(); continue; }
+            if (s.x * s.x + s.y * s.y > (R + 12) * (R + 12)) { it.remove(); continue; }
             for (Iterator<Foe> fi = foes.iterator(); fi.hasNext() && s.pierce > 0; ) {
                 Foe f = fi.next();
-                float fx = (float) Math.cos(f.a) * f.r, fy = (float) Math.sin(f.a) * f.r;
-                float dx = s.x - fx, dy = s.y - fy, hit = f.size * 0.6f + (s.big ? 3 : 1.5f);
+                float fxw = (float) Math.cos(f.a) * f.r, fyw = (float) Math.sin(f.a) * f.r;
+                float dx = s.x - fxw, dy = s.y - fyw, hit = f.size * 0.6f + (s.big ? 3 : 1.5f);
                 if (dx * dx + dy * dy > hit * hit) continue;
                 f.hp -= s.big ? 3 : 1;
                 f.flash = 0.12f;
                 s.pierce--;
+                int col = COLORS[f.kind];
                 if (f.hp <= 0) {
                     fi.remove();
-                    score += f.kind == BOSS ? 500 : f.kind == SHIELD ? 40 : f.kind == MINI ? 10 : 20;
+                    int pts = f.kind == BOSS ? 500 : f.kind == SHIELD ? 40 : f.kind == MINI ? 10 : 20;
+                    score += pts;
+                    boom(fxw, fyw, col, f.kind == BOSS ? 3f : f.kind == MINI ? 0.7f : 1f);
+                    pop("+" + pts, fx(fxw), fy(fyw) - 8, col, f.kind == BOSS ? 18 : 10);
                     sfx(f.kind == BOSS ? 0.5f : 1.3f);
                     tap();
                     if (f.kind == SPLITTER)
-                        for (int k = -1; k <= 1; k += 2) {
-                            Foe m = new Foe();
-                            m.kind = MINI; m.a = f.a + k * 0.18f; m.r = f.r; m.speed = f.speed + 5; m.hp = 1; m.size = 3;
-                            born.add(m);
-                        }
-                    if (f.kind == BOSS) thump();
-                } else sfx(2f);
+                        for (int d = -1; d <= 1; d += 2) born.add(mini(f, d * 0.18f, f.speed + 5));
+                    if (f.kind == BOSS) { thump(); shake(8); flash(0xFFFFE066); }
+                } else {
+                    parts.sparks(fx(fxw), fy(fyw), 5, col, 60, 0.25f);
+                    sfx(2f);
+                }
             }
             if (s.pierce <= 0) it.remove();
         }
         foes.addAll(born);
 
         if (toSpawn == 0 && foes.isEmpty()) {
-            score += 50 * wave;
+            int bonus = 50 * wave;
+            score += bonus;
+            pop("WAVE CLEAR  +" + bonus, cx, cy - 34, 0xFFFFE066, 14);
             nextWave();
         }
     }
 
     // ---- drawing ----
 
-    private void sprite(String[] rows, int cx, int cy, int color) {
+    private void layout() {
+        cx = fw / 2;
+        cy = fh / 2 + 6;
+        k = (Math.min(fw, fh - 14) / 2 - 4) / R;
+    }
+
+    private void sprite(Fx g, String[] rows, float x, float y, int color, float cell) {
         int h = rows.length, w = rows[0].length();
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-                if (rows[y].charAt(x) == '#') px(cx - w / 2 + x, cy - h / 2 + y, color);
+        float x0 = x - w * cell / 2, y0 = y - h * cell / 2, s = cell * 0.84f, rad = cell * 0.22f;
+        for (int yy = 0; yy < h; yy++)
+            for (int xx = 0; xx < w; xx++)
+                if (rows[yy].charAt(xx) == '#') g.round(x0 + xx * cell, y0 + yy * cell, s, s, rad, color);
     }
 
     @Override
-    protected void render(Gfx g, long now) {
-        clear(t.lcdBg);
-        float rpx = Math.min(bw, bh) / 2f - 2, k = rpx / R;
-        float cx = bw / 2f, cy = bh / 2f + 1;
-
-        // orbit rings
-        for (int ring = 1; ring <= 2; ring++) {
-            float rr = rpx * ring / 2f;
-            int n = (int) (rr * 6.283f);
-            for (int i = 0; i < n; i += ring == 2 ? 3 : 5) {
-                double a = i / rr;
-                px(Math.round(cx + (float) Math.cos(a) * rr), Math.round(cy + (float) Math.sin(a) * rr), t.lcdShade);
+    protected void background(Fx g, long now) {
+        layout();
+        g.vgrad(0, 0, fw, fh, 0xFF04071A, 0xFF0E0726);
+        float t = now / 1000f;
+        g.glow(fw * 0.25f + (float) Math.sin(t * 0.07f) * 30, fh * 0.3f, 130, 0x3A7B3CFF);
+        g.glow(fw * 0.8f, fh * 0.75f + (float) Math.cos(t * 0.05f) * 20, 120, 0x3020C8E0);
+        stars(g, now, 3, 0.9f);
+        float rr = R * k;
+        g.ring(cx, cy, rr * 0.5f, 0.8f, 0x18FFFFFF);
+        g.ring(cx, cy, rr, 0.8f, 0x22FFFFFF);
+        if (state == State.TITLE) { // a few invaders orbiting behind the title
+            for (int i = 0; i < 6; i++) {
+                float a = t * 0.3f + i * 1.047f, r = rr * (0.6f + 0.35f * (i % 2));
+                int col = COLORS[i % 4];
+                float x = cx + (float) Math.cos(a) * r, y = cy + (float) Math.sin(a) * r;
+                g.glow(x, y, 12, Fx.alpha(col, 0.3f));
+                sprite(g, SPRITES[i % 4], x, y, Fx.alpha(col, 0.7f), CELL * k * 1.1f);
             }
         }
-        // turret + barrel
-        int tr = Math.max(3, Math.round(TURRET * k));
-        for (int y = -tr; y <= tr; y++)
-            for (int x = -tr; x <= tr; x++)
-                if (x * x + y * y <= tr * tr) px(Math.round(cx) + x, Math.round(cy) + y, x * x + y * y >= (tr - 1) * (tr - 1) ? t.lcdInk : t.lcdDim);
-        for (float d = 0; d < tr + 5; d += 0.5f) {
-            int bx = Math.round(cx + (float) Math.cos(aim) * d), by = Math.round(cy + (float) Math.sin(aim) * d);
-            px(bx, by, t.lcdInk);
-            px(bx + 1, by, t.lcdInk);
+    }
+
+    @Override
+    protected void render(Fx g, long now) {
+        layout();
+        float rr = R * k, cell = CELL * k;
+
+        // aim guide
+        float ax = (float) Math.cos(aim), ay = (float) Math.sin(aim);
+        for (float d = (TURRET + 8) * k; d < rr; d += 7) {
+            float a = 0.28f * (1 - d / rr);
+            g.circle(cx + ax * d, cy + ay * d, 0.8f, Fx.alpha(0xFF36E2FF, a));
         }
+
         // invaders
         for (Foe f : foes) {
-            int fx = Math.round(cx + (float) Math.cos(f.a) * f.r * k), fy = Math.round(cy + (float) Math.sin(f.a) * f.r * k);
-            int c = f.flash > 0 ? t.lcdShade : f.kind == SHIELD && f.hp < 3 ? t.lcdDim : t.lcdInk;
-            sprite(SPRITES[Math.min(f.kind, SPRITES.length - 1)], fx, fy, c);
+            float x = fx((float) Math.cos(f.a) * f.r), y = fy((float) Math.sin(f.a) * f.r);
+            int col = COLORS[f.kind];
+            float bob = (float) Math.sin(now / 180.0 + f.phase) * 0.8f;
+            g.glow(x, y, f.size * k * 1.6f, Fx.alpha(col, 0.32f));
+            sprite(g, SPRITES[f.kind], x, y + bob, f.flash > 0 ? 0xFFFFFFFF : col, cell);
+            if (f.kind == SHIELD && f.hp > 0) // shield pips
+                for (int i = 0; i < f.hp; i++)
+                    g.arc(x, y + bob, f.size * k * 0.95f, -1.57f - 1.0f + i * 0.75f, 0.55f, 1.3f, 0xCC9DD0FF, true);
+            if (f.kind == BOSS) {
+                float hr = f.size * k * 0.85f;
+                g.arc(x, y + bob, hr, -1.57f, 6.283f, 1.6f, 0x33FFFFFF, false);
+                g.arc(x, y + bob, hr, -1.57f, 6.283f * f.hp / Math.max(1, f.maxHp), 1.6f, 0xFFFF4D6D, false);
+            }
         }
+
         // shots
         for (Shot s : shots) {
-            int sx = Math.round(cx + s.x * k), sy = Math.round(cy + s.y * k);
-            int sz = s.big ? 4 : 2;
-            box(sx - sz / 2, sy - sz / 2, sz, sz, t.lcdInk);
+            float x = fx(s.x), y = fy(s.y);
+            if (s.big) {
+                g.glow(x, y, 14, 0x99FF7AF0);
+                g.orb(x, y, 4.2f, 0xFFFF7AF0);
+            } else {
+                float len = 0.06f;
+                g.glowLine(x, y, x - s.vx * k * len, y - s.vy * k * len, 1.6f, 0xFF9BF3FF);
+            }
         }
-        blit(g);
+
+        // shockwaves
+        for (Wave w : waves) {
+            float p = w.t / 0.45f;
+            g.ring(w.x, w.y, w.max * (0.3f + 0.7f * p), 2.2f * (1 - p) + 0.3f, Fx.alpha(w.color, 1 - p));
+        }
+
+        // turret
+        float tr = TURRET * k;
+        boolean ready = chargeCd <= 0;
+        float pulse = 0.5f + 0.5f * (float) Math.sin(now / 200.0);
+        g.glow(cx, cy, tr * 3, ready ? Fx.alpha(0xFFFF7AF0, 0.25f + 0.2f * pulse) : 0x2236E2FF);
+        g.arc(cx, cy, tr + 4, -1.57f, 6.283f, 1.6f, 0x22FFFFFF, false);
+        g.arc(cx, cy, tr + 4, -1.57f, 6.283f * (1 - chargeCd / 3f), 1.6f, ready ? 0xFFFF7AF0 : 0xFF6FB6FF, false);
+        float bl = tr + 6 - recoil * 2.5f;
+        g.line(cx, cy, cx + ax * bl, cy + ay * bl, 4.6f, 0xFF2A3156);
+        g.glowLine(cx + ax * tr * 0.5f, cy + ay * tr * 0.5f, cx + ax * bl, cy + ay * bl, 2.2f, 0xFF36E2FF);
+        g.orb(cx, cy, tr, 0xFF3A4372);
+        g.circle(cx, cy, tr * 0.38f, ready ? Fx.mix(0xFF36E2FF, 0xFFFF7AF0, pulse) : 0xFF36E2FF);
 
         // HUD
-        g.text(String.valueOf(score), 2, 1, t.lcdInk);
-        for (int i = 0; i < lives; i++) g.icon(Glyph.HEART, g.w - 9 - i * 9, 1, t.lcdInk);
-        g.text("W" + wave, 2, g.h - 8, t.lcdDim);
-        // big-shot charge meter
-        int mw = 24, mx = g.w - mw - 2, my = g.h - 7;
-        g.rect(mx, my, mw, 5, t.lcdDim);
-        g.fill(mx + 1, my + 1, (int) ((mw - 2) * (1 - chargeCd / 3f)), 3, chargeCd <= 0 ? t.lcdInk : t.lcdDim);
+        g.textShadow(String.valueOf(score), 8, 12, 17, WHITE, Fx.BLACK, -1);
+        for (int i = 0; i < 3; i++)
+            g.text("♥", fw - 10 - i * 14, 12, 14, i < lives ? 0xFFFF5A7A : 0x33FFFFFF, Fx.BLACK, 1);
+        float py = fh - 13;
+        g.round(6, py - 8, 54, 16, 8, 0x22FFFFFF);
+        g.text("WAVE " + wave, 33, py, 9, SOFT, Fx.BOLD, 0);
+        if (ready) {
+            float w = 84;
+            g.round(fw - 6 - w, py - 8, w, 16, 8, Fx.alpha(0xFFFF7AF0, 0.2f + 0.15f * pulse));
+            g.text("BIG SHOT READY", fw - 6 - w / 2, py, 8, 0xFFFF9BF3, Fx.BOLD, 0);
+        }
         if (bannerT > 0 && state == State.PLAYING) {
-            String s = wave % 5 == 0 ? "BOSS WAVE " + wave : "WAVE " + wave;
-            int w = g.textW(s) + 8, x = (g.w - w) / 2, y = (int) cy - 20;
-            g.fill(x, y, w, 12, t.lcdHiBg);
-            g.text(s, x + 4, y + 3, t.lcdHiInk);
+            float t = 1.6f - bannerT, sc = t < 0.25f ? 0.6f + t / 0.25f * 0.4f : 1, a = bannerT < 0.4f ? bannerT / 0.4f : 1;
+            boolean boss = wave % 5 == 0;
+            g.textShadow(boss ? "BOSS WAVE" : "WAVE " + wave, cx, cy - 38, 24 * sc,
+                    Fx.alpha(boss ? 0xFFFF4D6D : 0xFFFFE066, a), Fx.BLACK, 0);
         }
     }
 }
