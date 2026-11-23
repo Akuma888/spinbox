@@ -275,25 +275,91 @@ public final class PlexLibrary {
         return tracks(get(paging("/library/sections/" + section + "/all?type=10&sort=random", 0, n)));
     }
 
+    /**
+     * Search built for big libraries. Two kinds of lookup run in parallel and are merged:
+     * the library's own "title contains" filter for artists, albums and songs (complete, so nothing
+     * is missed however many matches there are) and Plex's quick search (fuzzy: it forgives a
+     * missing "The" or an accent). Results are grouped artists, albums, songs, and within each the
+     * best matches come first: exact, then starts-with, then a word starting with it, then the rest.
+     */
     public List<Hit> search(String query) throws IOException {
-        JSONObject mc = get("/hubs/search?query=" + Uri.encode(query) + "&sectionId=" + section + "&limit=8");
-        List<Hit> out = new ArrayList<>();
-        JSONArray hubs = mc.optJSONArray("Hub");
-        if (hubs == null) return out;
-        String[] order = {"artist", "album", "track"};
-        for (String kind : order) {
-            for (int i = 0; i < hubs.length(); i++) {
-                JSONObject h = hubs.optJSONObject(i);
-                if (!kind.equals(h.optString("type"))) continue;
-                JSONArray a = metadata(h);
-                for (int j = 0; j < a.length(); j++) {
-                    JSONObject m = a.optJSONObject(j);
-                    Object item = kind.equals("artist") ? artist(m) : kind.equals("album") ? album(m) : track(m);
-                    out.add(new Hit(kind, item));
-                }
+        final String q = Uri.encode(query);
+        final String base = "/library/sections/" + section + "/all?title=" + q + "&sort=titleSort:asc";
+        final String[] kinds = {"artist", "album", "track"};
+        final int[] types = {8, 9, 10}, limits = {60, 80, 150};
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        try {
+            List<java.util.concurrent.Future<JSONObject>> parts = new ArrayList<>();
+            for (int i = 0; i < 3; i++) {
+                final String path = paging(base + "&type=" + types[i], 0, limits[i]);
+                parts.add(pool.submit(() -> get(path)));
             }
+            java.util.concurrent.Future<JSONObject> hub =
+                    pool.submit(() -> get("/hubs/search?query=" + q + "&sectionId=" + section + "&limit=15"));
+
+            java.util.LinkedHashMap<String, Hit> seen = new java.util.LinkedHashMap<>();
+            List<List<Hit>> byKind = new ArrayList<>();
+            for (int i = 0; i < 3; i++) byKind.add(new ArrayList<>());
+            IOException firstError = null;
+            for (int i = 0; i < 3; i++) {
+                try { addHits(byKind.get(i), seen, kinds[i], metadata(parts.get(i).get())); }
+                catch (Exception e) { if (firstError == null) firstError = unwrap(e); }
+            }
+            try {
+                JSONArray hubs = hub.get().optJSONArray("Hub");
+                if (hubs != null)
+                    for (int i = 0; i < hubs.length(); i++) {
+                        JSONObject h = hubs.optJSONObject(i);
+                        int k = java.util.Arrays.asList(kinds).indexOf(h.optString("type"));
+                        if (k >= 0) addHits(byKind.get(k), seen, kinds[k], metadata(h));
+                    }
+            } catch (Exception e) { if (firstError == null) firstError = unwrap(e); }
+            if (seen.isEmpty() && firstError != null) throw firstError;
+
+            String needle = fold(query);
+            List<Hit> out = new ArrayList<>();
+            for (List<Hit> l : byKind) {
+                java.util.Collections.sort(l, (a, b) -> rank(a, needle) - rank(b, needle)); // stable: A-Z within a rank
+                out.addAll(l);
+            }
+            return out;
+        } finally {
+            pool.shutdownNow();
         }
-        return out;
+    }
+
+    private void addHits(List<Hit> into, java.util.Map<String, Hit> seen, String kind, JSONArray a) {
+        for (int j = 0; j < a.length(); j++) {
+            JSONObject m = a.optJSONObject(j);
+            String key = kind + ":" + m.optString("ratingKey");
+            if (seen.containsKey(key)) continue;
+            Hit h = new Hit(kind, kind.equals("artist") ? artist(m) : kind.equals("album") ? album(m) : track(m));
+            seen.put(key, h);
+            into.add(h);
+        }
+    }
+
+    private static IOException unwrap(Exception e) {
+        Throwable c = e instanceof java.util.concurrent.ExecutionException && e.getCause() != null ? e.getCause() : e;
+        return c instanceof IOException ? (IOException) c : new IOException(c.getMessage(), c);
+    }
+
+    /** Lower case, accents off, a leading "the " dropped: how titles are compared for ranking. */
+    private static String fold(String s) {
+        if (s == null) return "";
+        String n = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "")
+                .toLowerCase(java.util.Locale.ROOT).trim();
+        return n.startsWith("the ") ? n.substring(4) : n;
+    }
+
+    private static int rank(Hit h, String needle) {
+        String title = h.item instanceof Artist ? ((Artist) h.item).title
+                : h.item instanceof Album ? ((Album) h.item).title : ((Track) h.item).title;
+        String t = fold(title);
+        if (t.equals(needle)) return 0;
+        if (t.startsWith(needle)) return 1;
+        if (t.contains(" " + needle)) return 2;
+        return t.contains(needle) ? 3 : 4; // 4: quick search found it some other way
     }
 
     // ---------------------------------------------------------------- play queues

@@ -151,6 +151,45 @@ public final class PagedListScreen<T> extends Screen {
         return Character.isLetter(c) ? c : '#';
     }
 
+    @Override
+    public boolean jumpLetter(int dir) {
+        if (total <= 40) return false;
+        int target = -1;
+        if (!letters.isEmpty()) { // the server's index: {letter, first row}
+            // sorted by first row: find the group we're in, the one before and the one after
+            int cur = 0, prev = -1, next = -1;
+            for (Object[] e : letters) {
+                int s = (Integer) e[1];
+                if (s > sel) { next = s; break; }
+                if (s > cur) { prev = cur; cur = s; }
+            }
+            target = dir > 0 ? next : sel > cur ? cur : prev;
+        } else { // no index: walk the rows we have
+            char c = letter();
+            int i = sel;
+            if (dir > 0) { while (i < total - 1 && labels[i] != null && letterAt(i) == c) i++; }
+            else {
+                while (i > 0 && labels[i - 1] != null && letterAt(i - 1) == c) i--;
+                if (i == sel && i > 0) { char p = letterAt(--i); while (i > 0 && labels[i - 1] != null && letterAt(i - 1) == p) i--; }
+            }
+            target = i;
+        }
+        if (target < 0 || target >= total || target == sel) return false;
+        sel = target;
+        selAt = SystemClock.uptimeMillis();
+        ensure(sel);
+        ensure(sel + PAGE / 2);
+        return true;
+    }
+
+    private char letterAt(int i) {
+        String l = labels[i];
+        if (l == null || l.isEmpty()) return '#';
+        String k = l.startsWith("THE ") ? l.substring(4) : l;
+        char c = k.isEmpty() ? '#' : k.charAt(0);
+        return Character.isLetter(c) ? c : '#';
+    }
+
     @Override public boolean animating(long now) { return selOverflows || hiOverflow; }
 
     @Override

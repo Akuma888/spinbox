@@ -42,7 +42,7 @@ public final class SearchScreen extends Screen {
     @Override
     public boolean onTick(int dir, int mult) {
         if (inResults) {
-            int n = Math.max(0, Math.min(hits.size() - 1, sel + dir));
+            int n = Math.max(0, Math.min(hits.size() - 1, sel + dir * (hits.size() > 40 ? mult : 1)));
             if (n == sel) return false;
             sel = n;
             return true;

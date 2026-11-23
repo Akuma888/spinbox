@@ -99,6 +99,28 @@ public class ListScreen extends Screen {
     }
 
     @Override
+    public boolean jumpLetter(int dir) {
+        int n = items.size();
+        if (n <= 40 || sel >= n) return false;
+        char cur = items.get(sel).letter;
+        int i = sel;
+        if (dir > 0) {
+            while (i < n && items.get(i).letter == cur) i++;
+            if (i >= n) return false;
+        } else {
+            while (i > 0 && items.get(i - 1).letter == cur) i--;
+            if (i == sel) { // already at the top of this letter: go to the top of the one before
+                if (i == 0) return false;
+                char p = items.get(--i).letter;
+                while (i > 0 && items.get(i - 1).letter == p) i--;
+            }
+        }
+        sel = i;
+        selAt = SystemClock.uptimeMillis();
+        return true;
+    }
+
+    @Override
     public boolean animating(long now) { return selOverflows || hiOverflow; }
 
     @Override

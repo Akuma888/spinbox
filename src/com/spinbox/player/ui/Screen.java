@@ -32,6 +32,8 @@ public abstract class Screen {
     public int frameMs(long now) { return 33; }
     /** Letter for the fast-scroll overlay, or 0. */
     public char letter() { return 0; }
+    /** Fast spin in a long A-Z list: move to the start of the next (dir 1) or previous letter. */
+    public boolean jumpLetter(int dir) { return false; }
     /** Use the whole LCD, no title bar. */
     public boolean fullScreen() { return false; }
 

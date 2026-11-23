@@ -190,9 +190,20 @@ public final class Controller {
 
     // ---- input ----
 
+    private long lastLetterJump;
+
     /** One wheel step. Returns true if the screen changed (the view then plays a tick). */
     boolean wheel(int dir, int mult, boolean fast) {
-        boolean moved = top().onTick(dir, mult);
+        Screen s = top();
+        boolean moved;
+        if (fast && accel && s.letter() != 0) {
+            // a quick spin in a long A-Z list goes letter by letter (a few letters a second, so you can stop on one)
+            long now = SystemClock.uptimeMillis();
+            if (now - lastLetterJump < 120) return false;
+            moved = s.jumpLetter(dir);
+            if (moved) lastLetterJump = now;
+            else moved = s.onTick(dir, mult);
+        } else moved = s.onTick(dir, mult);
         if (moved && fast) {
             char ch = top().letter();
             if (ch != 0) {
