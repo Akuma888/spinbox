@@ -101,6 +101,7 @@ public final class Player {
         IntentFilter f = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
         if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(noisy, f, Context.RECEIVER_EXPORTED);
         else ctx.registerReceiver(noisy, f);
+        initVolume();
         restore();
     }
 
@@ -351,28 +352,127 @@ public final class Player {
         return t;
     }
 
-    // ---------------------------------------------------------------- volume (the phone's music volume)
+    // ---------------------------------------------------------------- volume
+    //
+    // Phones have only ~15 music volume steps (about 7% each). For 1% steps we set the phone to the step
+    // at or just above the wanted level and turn our own playback down to land in between.
 
+    private int volPct = -1, volIdx = -1; // the level we set, and the phone step it was set with
+    private float gain = 1;               // our share: 0..1 on top of the phone's volume
+
+    /** 0..100. If the phone's volume was changed elsewhere (side buttons, new headphones), that wins. */
     public int volume() {
-        int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-        return max <= 0 ? 0 : Math.round(100f * am.getStreamVolume(AudioManager.STREAM_MUSIC) / max);
+        syncVolume();
+        return volPct;
     }
 
-    /** Set 0..100. Returns the new value (snapped to the phone's volume steps). */
-    public int setVolume(int pct) {
+    /** Our playback level on top of the phone's volume, for other sounds that should match the music. */
+    public float gain() { return gain; }
+
+    private void syncVolume() {
+        int idx = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        if (idx == volIdx && volPct >= 0) return;
         int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-        int idx = Math.max(0, Math.min(max, Math.round(pct * max / 100f)));
-        try { am.setStreamVolume(AudioManager.STREAM_MUSIC, idx, 0); } catch (SecurityException ignored) {}
-        return volume();
+        volIdx = idx;
+        volPct = max <= 0 ? 0 : Math.round(100f * idx / max);
+        gain = 1;
+        applyGain();
+        saveVolume();
     }
 
-    /** Step the phone's volume one notch (the wheel's Volume mode). */
-    public boolean stepVolume(int dir) {
-        int before = am.getStreamVolume(AudioManager.STREAM_MUSIC);
-        try {
-            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
-        } catch (SecurityException ignored) {}
-        return am.getStreamVolume(AudioManager.STREAM_MUSIC) != before;
+    /** Set 0..100 in 1% steps. False if nothing changed (at the end, or the phone refused). */
+    public boolean setVolume(int pct) {
+        int before = volume();
+        pct = Math.max(0, Math.min(100, pct));
+        int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        if (pct == before || max <= 0) return false;
+        int idx = (pct * max + 99) / 100; // the phone step at or above pct
+        float g = gainFor(pct, idx, max);
+        boolean up = idx > volIdx;
+        // Quieter part first, so crossing a phone step never blips louder.
+        if (up) { gain = g; applyGain(); }
+        if (idx != volIdx) {
+            try { am.setStreamVolume(AudioManager.STREAM_MUSIC, idx, 0); } catch (SecurityException ignored) {}
+            if (am.getStreamVolume(AudioManager.STREAM_MUSIC) != idx) { // refused (e.g. the hearing-safety limit)
+                volIdx = -1;
+                syncVolume();
+                return volPct != before;
+            }
+        }
+        volIdx = idx;
+        volPct = pct;
+        if (!up) { gain = g; applyGain(); }
+        saveVolume();
+        return true;
+    }
+
+    /** One 1% step (the wheel's Volume mode). */
+    public boolean stepVolume(int dir) { return setVolume(volume() + (dir > 0 ? 1 : -1)); }
+
+    /** How far to turn ourselves down from phone step idx to sound like pct, along the phone's loudness curve. */
+    private float gainFor(int pct, int idx, int max) {
+        if (idx <= 0) return 1;
+        float below = idx - pct * max / 100f; // 0 = exactly on the step, towards 1 = the step below
+        float stepDb = 3;
+        if (Build.VERSION.SDK_INT >= 28) {
+            try {
+                int out = outputType();
+                float hi = am.getStreamVolumeDb(AudioManager.STREAM_MUSIC, idx, out);
+                float lo = am.getStreamVolumeDb(AudioManager.STREAM_MUSIC, idx - 1, out);
+                stepDb = hi - lo; // the step above silence is infinite: capped below
+            } catch (Exception ignored) {}
+        }
+        if (Float.isNaN(stepDb)) stepDb = 3;
+        stepDb = Math.max(0.5f, Math.min(12, stepDb));
+        return (float) Math.pow(10, -stepDb * Math.max(0, below) / 20);
+    }
+
+    private int outputType() {
+        int type = android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+        for (android.media.AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            switch (d.getType()) {
+                case android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
+                    return d.getType();
+                case android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+                case android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET:
+                case android.media.AudioDeviceInfo.TYPE_USB_HEADSET:
+                    type = d.getType();
+            }
+        }
+        return type;
+    }
+
+    private void applyGain() { applyGain(cur); applyGain(nxt); }
+
+    private void applyGain(MediaPlayer mp) {
+        if (mp == null) return;
+        float g = ducked ? gain * 0.2f : gain;
+        try { mp.setVolume(g, g); } catch (IllegalStateException ignored) {}
+    }
+
+    private final Runnable volumeSaver = () -> ctx().getSharedPreferences("spinbox", Context.MODE_PRIVATE).edit()
+            .putInt("volPct", volPct).putInt("volIdx", volIdx).putFloat("volGain", gain).apply();
+
+    private Context ctx() { return ctx; }
+
+    private void saveVolume() {
+        main.removeCallbacks(volumeSaver);
+        main.postDelayed(volumeSaver, 800);
+    }
+
+    /** Pick up the in-between level from last time, and follow the phone's volume from then on. */
+    private void initVolume() {
+        android.content.SharedPreferences p = ctx.getSharedPreferences("spinbox", Context.MODE_PRIVATE);
+        volPct = p.getInt("volPct", -1);
+        volIdx = p.getInt("volIdx", -1);
+        gain = Math.max(0, Math.min(1, p.getFloat("volGain", 1)));
+        syncVolume();
+        BroadcastReceiver r = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) { syncVolume(); }
+        };
+        IntentFilter f = new IntentFilter("android.media.VOLUME_CHANGED_ACTION");
+        if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(r, f, Context.RECEIVER_EXPORTED);
+        else ctx.registerReceiver(r, f);
     }
 
     // ---------------------------------------------------------------- transport
@@ -640,10 +740,10 @@ public final class Player {
     }
 
     private void onPrepared(MediaPlayer mp) {
+        applyGain(mp);
         if (mp == cur) {
             curPrepared = true;
             if (pendingSeek > 0) mp.seekTo((int) pendingSeek);
-            if (ducked) mp.setVolume(0.2f, 0.2f);
             if (playWhenReady) mp.start();
             changed();
             prepareNext();
@@ -812,12 +912,12 @@ public final class Player {
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
                 ducked = true;
-                if (cur != null && curPrepared) cur.setVolume(0.2f, 0.2f);
+                applyGain();
                 break;
             case AudioManager.AUDIOFOCUS_GAIN:
                 if (ducked) {
                     ducked = false;
-                    if (cur != null && curPrepared) cur.setVolume(1f, 1f);
+                    applyGain();
                 }
                 if (resumeOnGain) { resumeOnGain = false; resume(); }
                 break;

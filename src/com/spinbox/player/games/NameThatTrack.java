@@ -223,7 +223,7 @@ public final class NameThatTrack extends GameScreen {
             mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
             mp.setDataSource(c.src);
-            mp.setOnPreparedListener(p -> c.prepared = true);
+            mp.setOnPreparedListener(p -> { p.setVolume(ctl.player.gain(), ctl.player.gain()); c.prepared = true; });
             mp.setOnErrorListener((p, w, x) -> { c.failed = true; return true; });
             mp.prepareAsync();
         } catch (Exception e) {
