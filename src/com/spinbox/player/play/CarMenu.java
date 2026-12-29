@@ -204,6 +204,7 @@ public final class CarMenu {
     void warm() {
         pool.execute(() -> {
             try { letters(true); letters(false); } catch (Exception ignored) {}
+            stock();
         });
     }
     private MediaItem artist(Artist a) {
@@ -286,62 +287,135 @@ public final class CarMenu {
         else start(this::shuffleAll);
     }
 
-    private Runnable shuffleAll() throws Exception {
+    // Shuffling the whole library. Asking the server to shuffle hundreds of thousands of songs is slow and
+    // bogs it down, and it can stall for half a minute during its own maintenance. So we keep a stock of
+    // random songs on the phone, start from that at once, and top it up a little at a time.
+
+    private static final int STOCK = 60, SERVING = 25;
+    private final ExecutorService gentle = Executors.newFixedThreadPool(3);
+    private final Mix mix = new Mix();
+    private boolean stocking;
+
+    /** Shuffle the whole library (blocking): run the result on the main thread to start playing. */
+    public Runnable shuffleAll() throws Exception {
         if (p.offlineOnly) return shuffled(downloads.tracks(false));
         PlexLibrary l = lib();
-        List<Track> first = quickMix(l, 10);
-        if (first.isEmpty()) {
-            PlexLibrary.Queue q = l.libraryQueue(true, null);
-            if (q.items.isEmpty()) throw new Say("No songs in this library");
-            return () -> p.playQueue(q);
-        }
+        List<Track> list = mix.take(l.section(), SERVING);
+        if (list.size() < 5) list.addAll(pick(l, 12, 12000, small));
+        if (list.isEmpty()) throw new Say("Your Plex server is busy. Try again in a minute");
         return () -> {
-            p.play(first, 0);
-            int seq = p.playSeq();
-            pool.execute(() -> followOn(l, seq));
+            p.playMix(list);
+            stock();
         };
     }
 
-    /** The whole library, shuffled by the server, to come after the quick mix. */
-    private void followOn(PlexLibrary l, int seq) {
-        for (int tries = 0; tries < 2; tries++) {
+    /** The mix is running low: add more behind it. */
+    void feedMix(int seq) {
+        pool.execute(() -> {
+            PlexLibrary.Queue q = new PlexLibrary.Queue();
             try {
-                PlexLibrary.Queue q = l.libraryQueue(true, null);
-                main.post(() -> p.extend(q, seq));
-                return;
+                PlexLibrary l = lib();
+                q.items.addAll(mix.take(l.section(), SERVING));
+                if (q.items.size() < 5) q.items.addAll(pick(l, 15, 40000, gentle));
             } catch (Exception ignored) {}
+            main.post(() -> {
+                p.extend(q, seq);
+                p.fed();
+                stock();
+            });
+        });
+    }
+
+    /** Top the stock up in the background, a few requests at a time. */
+    private void stock() {
+        synchronized (this) {
+            if (stocking) return;
+            stocking = true;
         }
-        PlexLibrary.Queue more = new PlexLibrary.Queue(); // the server's too busy: keep going with more picks
-        more.items.addAll(quickMix(l, 40));
-        main.post(() -> p.extend(more, seq));
+        pool.execute(() -> {
+            try {
+                PlexLibrary l = lib();
+                for (int round = 0; round < 4 && mix.size(l.section()) < STOCK; round++) mix.add(l.section(), pick(l, 25, 90000, gentle));
+                android.util.Log.i("Spinbox", "shuffle stock: " + mix.size(l.section()) + " songs ready");
+            } catch (Exception ignored) {
+            } finally {
+                synchronized (this) { stocking = false; }
+            }
+        });
     }
 
     /**
-     * Random songs within a second or two: one each from random albums. Shuffling a library of hundreds
-     * of thousands of songs takes the server 10 seconds or more. Empty if the album index isn't known yet.
+     * Random songs from n random albums. Each song of an album is kept one time in ten, so long albums
+     * count for more than singles and every song in the library is equally likely.
      */
-    private List<Track> quickMix(PlexLibrary l, int n) {
-        List<Track> out = Collections.synchronizedList(new ArrayList<>());
+    private List<Track> pick(PlexLibrary l, int n, long waitMs, ExecutorService on) throws Exception {
         List<Object[]> idx = index.get("albums-" + l.section());
         if (idx == null) idx = unpack(ctx.getSharedPreferences("car", Context.MODE_PRIVATE).getString("albums-" + l.section(), ""));
-        int albums = idx == null ? 0 : (Integer) idx.get(idx.size() - 1)[1];
-        if (albums <= 0) return out;
-        long t0 = android.os.SystemClock.elapsedRealtime();
+        int albums = idx != null ? (Integer) idx.get(idx.size() - 1)[1] : l.albums(0, 1).total;
+        List<Track> kept = Collections.synchronizedList(new ArrayList<>()), spare = Collections.synchronizedList(new ArrayList<>());
+        if (albums <= 0) return kept;
         java.util.Random rnd = new java.util.Random();
         java.util.concurrent.CountDownLatch left = new java.util.concurrent.CountDownLatch(n);
-        for (int i = 0; i < n; i++) small.execute(() -> {
+        for (int i = 0; i < n; i++) on.execute(() -> {
             try {
                 List<Album> a = l.albums(rnd.nextInt(albums), 1).items;
                 List<Track> t = a.isEmpty() ? new ArrayList<>() : l.albumTracks(a.get(0).ratingKey);
-                if (!t.isEmpty()) out.add(t.get(rnd.nextInt(t.size())));
+                for (Track x : t) if (rnd.nextInt(10) == 0) kept.add(x);
+                if (!t.isEmpty()) spare.add(t.get(rnd.nextInt(t.size())));
             } catch (Exception ignored) {}
             left.countDown();
-            if (left.getCount() == n - 1 || left.getCount() == 0) android.util.Log.i("Spinbox", "quick mix: " + (n - left.getCount()) + " of " + n + " after " + (android.os.SystemClock.elapsedRealtime() - t0) + " ms");
         });
-        try { left.await(n > 10 ? 15 : 3, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
-        synchronized (out) { return new ArrayList<>(out); }
+        left.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        List<Track> out;
+        synchronized (kept) { out = new ArrayList<>(kept); }
+        if (out.size() < n / 3) synchronized (spare) { // unlucky or slow: anything random will do
+            for (Track x : spare) if (!out.contains(x)) out.add(x);
+        }
+        Collections.shuffle(out);
+        return out;
     }
 
+    /** The stock itself: random songs saved on the phone, used once each. */
+    private final class Mix {
+        private String section;
+        private final java.util.ArrayDeque<Track> songs = new java.util.ArrayDeque<>();
+
+        private void open(String s) {
+            if (s.equals(section)) return;
+            section = s;
+            songs.clear();
+            try {
+                org.json.JSONArray a = new org.json.JSONArray(new String(java.nio.file.Files.readAllBytes(file()), java.nio.charset.StandardCharsets.UTF_8));
+                for (int i = 0; i < a.length(); i++) songs.add(Player.fromJson(a.getJSONObject(i)));
+            } catch (Exception ignored) {} // none yet
+        }
+
+        private java.nio.file.Path file() { return new java.io.File(ctx.getFilesDir(), "mix-" + section + ".json").toPath(); }
+
+        synchronized int size(String s) { open(s); return songs.size(); }
+
+        synchronized List<Track> take(String s, int n) {
+            open(s);
+            List<Track> out = new ArrayList<>();
+            while (out.size() < n && !songs.isEmpty()) out.add(songs.poll());
+            if (!out.isEmpty()) save();
+            return out;
+        }
+
+        synchronized void add(String s, List<Track> more) {
+            open(s);
+            for (Track t : more) if (!songs.contains(t)) songs.add(t);
+            save();
+        }
+
+        private void save() {
+            try {
+                org.json.JSONArray a = new org.json.JSONArray();
+                for (Track t : songs) a.put(Player.toJson(t));
+                java.nio.file.Files.write(file(), a.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception ignored) {}
+        }
+    }
     private Runnable shuffled(List<Track> list) throws Say {
         if (list.isEmpty()) throw new Say("No songs here");
         List<Track> l = new ArrayList<>(list);

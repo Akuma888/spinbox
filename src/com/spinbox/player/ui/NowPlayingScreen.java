@@ -28,8 +28,22 @@ public final class NowPlayingScreen extends Screen {
     @Override
     public void onSelect() {
         if (!ctl.player.hasQueue()) return;
+        if (mode == Mode.VOLUME && hasLyrics()) { ctl.push(new LyricsScreen(ctl, this)); return; }
         Mode[] all = Mode.values();
         mode = all[(mode.ordinal() + 1) % all.length];
+        modeAt = android.os.SystemClock.uptimeMillis();
+    }
+
+    /** Looks them up as each song comes on, so Select knows whether to offer them. */
+    private boolean hasLyrics() {
+        Track t = ctl.player.current();
+        com.spinbox.player.model.Lyrics l = t == null ? null : ctl.lyrics(t);
+        return l != null && !l.isEmpty();
+    }
+
+    /** Back from the lyrics with Select: carry on to the next wheel mode. */
+    void afterLyrics() {
+        mode = Mode.SCRUB;
         modeAt = android.os.SystemClock.uptimeMillis();
     }
 
@@ -157,7 +171,7 @@ public final class NowPlayingScreen extends Screen {
                 case REPEAT: info = "REPEAT " + (p.repeat == 0 ? "OFF" : p.repeat == 1 ? "ALL" : "ONE"); break;
                 default:
                     info = p.isBuffering() ? "LOADING…"
-                            : (format(s) + (s.year > 0 ? "  /  " + s.year : "") + (p.curLocal ? "  /  ON PHONE" : ""));
+                            : (format(s) + (s.year > 0 ? "  /  " + s.year : "") + (p.curLocal ? "  /  ON PHONE" : "") + (hasLyrics() ? "  /  LYRICS" : ""));
             }
             float iw = h.textW(info, 8, true);
             h.small(info, 24 + Math.max(0, (214 - iw) / 2), 111, 8, 0xFF282200, false, 214);
@@ -250,7 +264,7 @@ public final class NowPlayingScreen extends Screen {
         y += 26;
         if (lossless(s) && Hi.lossless != null) { h.image(Hi.lossless, tx, y, 63, 17); y += 24; }
         String details = p.isBuffering() ? "Loading…"
-                : (format(s) + (s.year > 0 ? " · " + s.year : "") + (p.curLocal ? " · On phone" : "")).replaceFirst("^ · ", "");
+                : (format(s) + (s.year > 0 ? " · " + s.year : "") + (p.curLocal ? " · On phone" : "") + (hasLyrics() ? " · Lyrics" : "")).replaceFirst("^ · ", "");
         h.textClip(details, tx, y, tw, 13, Hi.DIM, false, 0);
         h.textClip((p.index() + 1) + " of " + p.size(), tx, y + 19, tw, 13, Hi.FAINT, false, 0);
 
@@ -303,7 +317,7 @@ public final class NowPlayingScreen extends Screen {
 
         String count = (p.index() + 1) + " OF " + p.size();
         g.text(count, 3, 1, t.lcdDim);
-        String flags = p.isBuffering() ? "LOADING" : (p.curLocal ? "LOCAL " : "") + (p.shuffle ? "SHUF" : "") + (p.repeat == 1 ? " RPT" : p.repeat == 2 ? " RPT1" : "");
+        String flags = p.isBuffering() ? "LOADING" : (p.curLocal ? "LOCAL " : "") + (p.shuffle ? "SHUF" : "") + (p.repeat == 1 ? " RPT" : p.repeat == 2 ? " RPT1" : "") + (hasLyrics() ? " LYR" : "");
         if (!p.sleepLabel().isEmpty() && !p.isBuffering()) flags += " ZZ" + p.sleepLabel();
         flags = flags.trim();
         if (!flags.isEmpty()) g.text(flags, g.w - 3 - g.textW(flags), 1, t.lcdDim);

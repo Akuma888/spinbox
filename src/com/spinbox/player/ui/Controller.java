@@ -294,9 +294,8 @@ public final class Controller {
         }
         PlexLibrary lib = library();
         if (lib == null) { push(Menus.needPlex(this)); return; }
-        push(new LoadingScreen(this, "Shuffle Songs", "SHUFFLING", () -> lib.libraryQueue(true, null), (PlexLibrary.Queue q) -> {
-            if (q.items.isEmpty()) return new MessageScreen(this, "Shuffle Songs", "No songs in this library.");
-            player.playQueue(q);
+        push(new LoadingScreen(this, "Shuffle Songs", "SHUFFLING", player.car::shuffleAll, (Runnable go) -> {
+            go.run(); // a quick mix now; the full shuffle joins the queue behind it
             return new NowPlayingScreen(this);
         }));
     }
@@ -335,6 +334,25 @@ public final class Controller {
             artLoading.remove(k);
             if (bmp != null) art.put(k, bmp);
         }, e -> artLoading.remove(k));
+        return null;
+    }
+
+    // ---- lyrics ----
+
+    private final LruCache<String, com.spinbox.player.model.Lyrics> lyrics = new LruCache<>(60);
+    private final HashSet<String> lyricsLoading = new HashSet<>();
+
+    /** The song's lyrics (empty if it has none), or null while they load. */
+    public com.spinbox.player.model.Lyrics lyrics(Track t) {
+        com.spinbox.player.model.Lyrics l = lyrics.get(t.ratingKey);
+        if (l != null || lyricsLoading.contains(t.ratingKey)) return l;
+        PlexLibrary lib = library();
+        if (lib == null) return new com.spinbox.player.model.Lyrics();
+        lyricsLoading.add(t.ratingKey);
+        async(() -> lib.lyrics(t), r -> {
+            lyricsLoading.remove(t.ratingKey);
+            lyrics.put(t.ratingKey, r);
+        }, e -> main.postDelayed(() -> lyricsLoading.remove(t.ratingKey), 15000)); // then try again
         return null;
     }
 

@@ -83,6 +83,7 @@ public final class Player {
         java.io.File[] stale = new java.io.File(ctx.getCacheDir(), "stream").listFiles();
         if (stale != null) for (java.io.File f : stale) f.delete(); // temp files from a previous run
         am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        eq = new Eq(ctx, am);
         WifiManager wm = (WifiManager) ctx.getSystemService(Context.WIFI_SERVICE);
         wifi = wm == null ? null : wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "spinbox:stream");
         if (wifi != null) wifi.setReferenceCounted(false);
@@ -281,7 +282,24 @@ public final class Player {
         save();
     }
 
+    private int mixSeq = -1; // the play that is an endless shuffle (see CarMenu)
+
+    /** Play an endless shuffle of the library, starting with these songs. */
+    void playMix(List<Track> list) {
+        play(list, 0);
+        mixSeq = playSeq;
+        save();
+    }
+
+    void fed() { feeding = false; }
+
     private void feedIfNeeded() {
+        if (mixSeq == playSeq && hasQueue()) {
+            if (feeding || index < queue.size() - 8) return;
+            feeding = true;
+            car.feedMix(playSeq);
+            return;
+        }
         if (pqId <= 0 || pqDone || feeding || !hasQueue() || index < queue.size() - 5) return;
         long after = queue.get(queue.size() - 1).playQueueItemID;
         PlexLibrary l = lib;
@@ -319,7 +337,7 @@ public final class Player {
         if (!hasQueue()) { bg.execute(f::delete); return; }
         try {
             org.json.JSONObject o = new org.json.JSONObject();
-            o.put("index", index).put("pos", position()).put("shuffle", shuffle).put("repeat", repeat).put("pq", pqId).put("pqDone", pqDone);
+            o.put("index", index).put("pos", position()).put("shuffle", shuffle).put("repeat", repeat).put("pq", pqId).put("pqDone", pqDone).put("mix", mixSeq == playSeq);
             org.json.JSONArray a = new org.json.JSONArray();
             for (Track t : queue) a.put(toJson(t));
             o.put("queue", a);
@@ -359,6 +377,7 @@ public final class Player {
             repeat = o.optInt("repeat", REPEAT_OFF);
             pqId = o.optLong("pq", 0);
             pqDone = o.optBoolean("pqDone", false);
+            if (o.optBoolean("mix", false)) mixSeq = playSeq;
             playWhenReady = false;
             savedIndex = index;
             updateState();
@@ -486,8 +505,17 @@ public final class Player {
 
     private void applyGain(MediaPlayer mp, float level) {
         if (mp == null) return;
-        float g = gain * level * (ducked ? 0.2f : 1);
+        float g = gain * Math.min(level, eq.headroom()) * (ducked ? 0.2f : 1);
         try { mp.setVolume(g, g); } catch (IllegalStateException ignored) {}
+    }
+
+    // ---------------------------------------------------------------- equalizer
+
+    public final Eq eq;
+
+    public void setEq(int preset, int bass, int treble) {
+        eq.set(preset, bass, treble);
+        applyGain(); // boosts need headroom
     }
 
     // ---------------------------------------------------------------- volume leveling
@@ -791,6 +819,7 @@ public final class Player {
 
     private MediaPlayer createFile(java.io.File f) {
         MediaPlayer mp = new MediaPlayer();
+        mp.setAudioSessionId(eq.session()); // one session for every song, so the equalizer stays on
         mp.setAudioAttributes(attrs);
         mp.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK);
         mp.setOnPreparedListener(this::onPrepared);
@@ -828,6 +857,7 @@ public final class Player {
 
     private MediaPlayer createStream(Track t, boolean transcode, int kbps) {
         MediaPlayer mp = new MediaPlayer();
+        mp.setAudioSessionId(eq.session()); // one session for every song, so the equalizer stays on
         mp.setAudioAttributes(attrs);
         mp.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK);
         mp.setOnPreparedListener(this::onPrepared);

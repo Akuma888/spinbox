@@ -67,6 +67,8 @@ public final class PlexLibrary {
         } catch (PlexHttp.HttpError e) {
             throw e;
         } catch (IOException e) {
+            // Reached but slow: asking again only adds to its work. Look for a new route when it can't be reached.
+            if (e instanceof java.net.SocketTimeoutException && !String.valueOf(e.getMessage()).contains("connect")) throw e;
             String u = reconnect == null ? null : reconnect.newUri();
             if (u == null) throw e;
             uri = u;
@@ -166,6 +168,57 @@ public final class PlexLibrary {
                 break;
             }
         }
+        return out;
+    }
+
+    /**
+     * The song's lyrics; empty if it has none that load. Your own lyric files come before LyricFind's,
+     * which the server may list but fail to deliver (404), and timed ones before plain text.
+     */
+    public com.spinbox.player.model.Lyrics lyrics(Track t) throws IOException {
+        com.spinbox.player.model.Lyrics out = new com.spinbox.player.model.Lyrics();
+        JSONArray a = metadata(get("/library/metadata/" + t.ratingKey));
+        JSONArray media = a.length() == 0 ? null : a.optJSONObject(0).optJSONArray("Media");
+        java.util.TreeMap<Integer, String> keys = new java.util.TreeMap<>(); // best first
+        for (int i = 0; media != null && i < media.length(); i++) {
+            JSONArray parts = media.optJSONObject(i).optJSONArray("Part");
+            for (int j = 0; parts != null && j < parts.length(); j++) {
+                JSONArray st = parts.optJSONObject(j).optJSONArray("Stream");
+                for (int k = 0; st != null && k < st.length(); k++) {
+                    JSONObject s = st.optJSONObject(k);
+                    if (s.optInt("streamType") != 4 || s.optString("key").isEmpty()) continue; // 4 = lyrics
+                    int order = ("lrc".equals(s.optString("codec")) ? 0 : 2) + (s.optString("provider").endsWith("localmedia") ? 0 : 1);
+                    if (!keys.containsKey(order)) keys.put(order, s.optString("key"));
+                }
+            }
+        }
+        JSONObject set = null;
+        for (String key : keys.values()) {
+            try {
+                JSONArray sets = get(key).optJSONArray("Lyrics");
+                set = sets == null ? null : sets.optJSONObject(0);
+                if (set != null) break;
+            } catch (PlexHttp.HttpError e) { // listed but not there: try the next
+            }
+        }
+        JSONArray lines = set == null ? null : set.optJSONArray("Line");
+        long last = 0;
+        for (int i = 0; lines != null && i < lines.length(); i++) {
+            JSONObject line = lines.optJSONObject(i);
+            StringBuilder b = new StringBuilder();
+            JSONArray spans = line.optJSONArray("Span");
+            long start = line.optLong("startOffset", -1);
+            for (int j = 0; spans != null && j < spans.length(); j++) {
+                JSONObject s = spans.optJSONObject(j);
+                if (start < 0) start = s.optLong("startOffset", -1);
+                b.append(s.optString("text"));
+            }
+            if (start > 0) out.timed = true;
+            last = Math.max(last, start);
+            out.lines.add(b.toString().trim());
+            out.at.add(last);
+        }
+        if (!out.timed) out.at.clear();
         return out;
     }
 

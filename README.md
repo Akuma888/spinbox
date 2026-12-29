@@ -2,7 +2,7 @@
 
 An original click wheel music player for Plex, for the phone and tablet. The full plan is in [PLAN.md](PLAN.md).
 
-**Current state: v0.14.1**
+**Current state: v0.15.1**
 - **Offline (M6):** hold Select on an album, playlist or song and choose Download, or use the Downloads menu.
   - Auto-Cache keeps what you play.
   - Offline Only plays just what's on the phone.
@@ -15,6 +15,9 @@ An original click wheel music player for Plex, for the phone and tablet. The ful
 - **Volume Leveling** (on by default): plays songs at about the same loudness, using the Plex server's loudness analysis.
   - Songs played in album order keep the album's own balance. It only turns songs down, never up.
   - Settings shows NO DATA if the server hasn't analyzed the music.
+- **Equalizer** (Settings): nine presets plus bass and treble. Boosts turn the music down slightly first, so loud songs do not distort.
+- **Lyrics:** press Select on Now Playing when a song has them. Timed ones follow the song; spin to look around, Select plays from that line.
+  - Your own lyric files come first. LyricFind lyrics are used only when the Plex server can really fetch them.
 - **Streaming:** the playing song downloads first and the next one after it. If data runs low, playback refills once instead of stuttering.
 - **Android Auto:** Home, Playlists, Artists and Albums on the car screen, with covers, Up Next, shuffle and repeat. The phone app doesn't need to be open.
   - Voice: "Play ... on Spinbox" with an artist, song, "song by artist" or playlist. It answers within the Assistant's 10-second limit and copes with misheard names.
@@ -22,7 +25,7 @@ An original click wheel music player for Plex, for the phone and tablet. The ful
   - Only Android Auto and Google Assistant may browse (the list is in `CarService`); covers go through `ArtProvider`, so the Plex token stays in the app.
 - **Search** covers every matching artist, album and song title, best matches first.
 - **Plex sees your listening:** what's playing shows in the Plex dashboard, plays are counted, and star ratings sync.
-- **Shuffle Songs** covers the whole library through a server play queue.
+- **Shuffle Songs** covers the whole library. It starts at once from a stock of random songs listed on the phone, topped up in the background, so a busy server or a huge library does not hold it up.
 - **Resume:** the queue and position survive closing the app.
 - **Plex sign-in** happens in your browser with a PIN: the app never sees your password.
   - Use Main Menu → Sign In to Plex, or Settings → Plex.

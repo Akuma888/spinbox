@@ -342,6 +342,7 @@ public final class Menus {
                     ctl.player.setRepeat((ctl.player.repeat + 1) % 3);
                     ctl.player.save();
                 }))
+                .add(new Item("Equalizer").arrow().right(() -> ctl.player.eq.label()).onSelect(() -> ctl.push(new EqScreen(ctl))))
                 .add(new Item("Volume Leveling").right(() -> ctl.player.levelingLabel()).onSelect(() -> {
                     ctl.player.setLeveling(!ctl.player.leveling);
                     ctl.savePrefs();
