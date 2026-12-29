@@ -10,7 +10,8 @@ import java.util.List;
 
 /**
  * The playing song's words. Timed lyrics follow the song: spin to look around (it drifts back after a
- * few seconds) and Select to play from that line. Others just scroll. Otherwise Select moves on to
+ * few seconds) and Select to play from that line. Hold Select to nudge the timing with the wheel if the
+ * lines run early or late; it's remembered for the song. Others just scroll. Otherwise Select moves on to
  * Now Playing's next wheel mode, and Menu goes back.
  */
 public final class LyricsScreen extends Screen {
@@ -32,7 +33,7 @@ public final class LyricsScreen extends Screen {
     private int browse = -1, shown;
     private long browseAt;
     private float at = -1; // the row at the middle, eased
-    private boolean moving;
+    private boolean moving, nudging;
 
     LyricsScreen(Controller ctl, NowPlayingScreen np) {
         super(ctl, "LYRICS");
@@ -48,6 +49,7 @@ public final class LyricsScreen extends Screen {
             browse = -1;
             at = -1;
             shown = 0;
+            nudging = false;
             title = t == null ? "LYRICS" : PixelFont.clean(t.title);
             hiTitle = t == null ? "Lyrics" : t.title;
         }
@@ -59,6 +61,10 @@ public final class LyricsScreen extends Screen {
     @Override
     public boolean onTick(int dir, int mult) {
         if (!ready()) return false;
+        if (nudging) { // clockwise = later
+            words.shift = Math.max(-15000, Math.min(15000, words.shift + dir * 250));
+            return true;
+        }
         int from = browse >= 0 ? browse : words.timed ? Math.max(0, words.lineAt(ctl.player.position())) : shown;
         int to = Math.max(0, Math.min(words.lines.size() - 1, from + dir));
         browse = to;
@@ -67,9 +73,31 @@ public final class LyricsScreen extends Screen {
     }
 
     @Override
+    public void onSelectHold() {
+        if (!ready() || !words.timed) return;
+        browse = -1;
+        nudging = !nudging;
+        if (!nudging) ctl.rememberLyrics(song, words);
+    }
+
+    @Override
+    public boolean onMenu() {
+        if (!nudging) return false;
+        onSelectHold();
+        return true;
+    }
+
+    /** What the bottom line says while nudging. */
+    private String nudge() {
+        float s = words.shift / 1000f;
+        return words.shift == 0 ? "On time" : String.format(java.util.Locale.US, "%.2f s %s", Math.abs(s), s > 0 ? "later" : "earlier");
+    }
+
+    @Override
     public void onSelect() {
+        if (nudging) { onSelectHold(); return; }
         if (ready() && words.timed && browse >= 0) {
-            ctl.player.seekTo(words.at.get(browse));
+            ctl.player.seekTo(Math.max(0, words.at.get(browse) + words.shift));
             browse = -1;
             return;
         }
@@ -151,6 +179,11 @@ public final class LyricsScreen extends Screen {
             String s = r.text.isEmpty() && on ? "♪" : r.text;
             h.textCenter(s, y, fs, on || !words.timed ? h.ink : h.tape ? 0xFFA8A8A8 : Hi.FAINT, on);
         }
+        if (nudging) {
+            float bh = h.tape ? 20 : 32;
+            h.rect(0, h.h - bh, h.w, bh, h.tape ? 0xFF30A1ED : Hi.BAR);
+            h.textCenter("â€¹ " + nudge() + " â€º", h.h - bh + (bh - fs) / 2 - 1, fs, h.tape ? 0xFF292929 : Hi.WHITE, true);
+        }
     }
 
     @Override
@@ -173,6 +206,11 @@ public final class LyricsScreen extends Screen {
             }
             if (on) g.fill(0, y, g.w, row, t.lcdHiBg);
             g.textCenter(PixelFont.clean(r.text), y + 2, on ? t.lcdHiInk : words.timed ? t.lcdDim : t.lcdInk);
+        }
+        if (nudging) {
+            g.fill(0, g.h - 13, g.w, 13, t.lcdBg);
+            g.rect(0, g.h - 13, g.w, 13, t.lcdInk);
+            g.textCenter("< " + PixelFont.clean(nudge()) + " >", g.h - 10, t.lcdInk);
         }
     }
 }

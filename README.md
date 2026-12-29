@@ -2,7 +2,7 @@
 
 An original click wheel music player for Plex, for the phone and tablet. The full plan is in [PLAN.md](PLAN.md).
 
-**Current state: v0.16.1**
+**Current state: v0.17.1**
 - **Offline (M6):** hold Select on an album, playlist or song and choose Download, or use the Downloads menu.
   - Auto-Cache keeps what you play.
   - Offline Only plays just what's on the phone.
@@ -15,10 +15,12 @@ An original click wheel music player for Plex, for the phone and tablet. The ful
 - **Volume Leveling** (on by default): plays songs at about the same loudness, using the Plex server's loudness analysis.
   - Songs played in album order keep the album's own balance. It only turns songs down, never up.
   - Settings shows NO DATA if the server hasn't analyzed the music.
-- **Equalizer** (Settings): nine presets plus bass and treble. Boosts turn the music down slightly first, so loud songs do not distort.
+- **Equalizer** (Settings): nine presets plus bass and treble, set separately for the car, headphones and speaker, and switched automatically. Android Auto counts as the car. A Bluetooth device gets a guess from its name, which the last row on the screen changes. Boosts turn the music down slightly first, so loud songs do not distort.
 - **Lyrics:** press Select on Now Playing when a song has them. Timed ones follow the song; spin to look around, Select plays from that line.
   - They come from Plex (your own lyric files, then LyricFind when the server can fetch it), else from LRCLIB, a free community site.
   - LRCLIB is sent only the title, artist, album and length. Turn it off with Settings > Online Lyrics.
+  - LRCLIB often has several timings of a song; the one that others back up is used, and impossible ones are dropped.
+  - Lines early or late? Hold Select on the lyrics and spin to shift them. It is remembered for that song.
   - Lyrics are saved on the phone, so each song is looked up once.
 - **Streaming:** the playing song downloads first and the next one after it. If data runs low, playback refills once instead of stuttering.
 - **Android Auto:** Home, Playlists, Artists and Albums on the car screen, with covers, Up Next, shuffle and repeat. The phone app doesn't need to be open.

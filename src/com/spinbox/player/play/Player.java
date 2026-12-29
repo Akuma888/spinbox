@@ -84,6 +84,8 @@ public final class Player {
         if (stale != null) for (java.io.File f : stale) f.delete(); // temp files from a previous run
         am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         eq = new Eq(ctx, am);
+        output = new Output(ctx, am, attrs, this::outputChanged);
+        eq.use(output.place());
         WifiManager wm = (WifiManager) ctx.getSystemService(Context.WIFI_SERVICE);
         wifi = wm == null ? null : wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "spinbox:stream");
         if (wifi != null) wifi.setReferenceCounted(false);
@@ -512,11 +514,22 @@ public final class Player {
     // ---------------------------------------------------------------- equalizer
 
     public final Eq eq;
+    public final Output output;
 
-    public void setEq(int preset, int bass, int treble) {
-        eq.set(preset, bass, treble);
+    /** Change the equalizer for one place (Output.CAR, HEADPHONES or SPEAKER). */
+    public void setEq(int place, int preset, int bass, int treble) {
+        eq.set(place, preset, bass, treble);
         applyGain(); // boosts need headroom
     }
+
+    private void outputChanged() {
+        eq.use(output.place());
+        applyGain();
+    }
+
+    private final android.media.AudioRouting.OnRoutingChangedListener routed = r -> outputMoved();
+
+    private void outputMoved() { output.checkSoon(); }
 
     // ---------------------------------------------------------------- volume leveling
 
@@ -880,6 +893,9 @@ public final class Player {
     }
 
     private void onPrepared(MediaPlayer mp) {
+        try { // to notice a switch from, say, the speaker to a headset; older Android refuses before this point
+            mp.addOnRoutingChangedListener(routed, main);
+        } catch (IllegalStateException ignored) {}
         if (mp == cur) {
             curLevel = levelAt(index);
             applyGain(mp, curLevel);

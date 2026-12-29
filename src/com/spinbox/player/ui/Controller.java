@@ -345,6 +345,11 @@ public final class Controller {
     /** Look on LRCLIB when Plex has no (timed) lyrics. */
     public boolean onlineLyrics;
 
+    void rememberLyrics(Track t, com.spinbox.player.model.Lyrics l) {
+        PlexLibrary lib = library();
+        io.execute(() -> com.spinbox.player.play.LyricsFinder.remember(act.getApplicationContext(), lib, t, onlineLyrics, l));
+    }
+
     void toggleOnlineLyrics() {
         onlineLyrics = !onlineLyrics;
         lyrics.evictAll();

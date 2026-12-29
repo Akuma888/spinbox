@@ -8,6 +8,8 @@ public final class Lyrics {
     public final List<String> lines = new ArrayList<>();
     public final List<Long> at = new ArrayList<>();
     public boolean timed;
+    /** Your own correction in ms: positive shows the lines later. */
+    public int shift;
 
     public boolean isEmpty() { return lines.isEmpty(); }
 
@@ -29,7 +31,7 @@ public final class Lyrics {
     /** The line being sung at ms, or -1 before the first. */
     public int lineAt(long ms) {
         int i = -1;
-        while (i + 1 < at.size() && at.get(i + 1) <= ms) i++;
+        while (i + 1 < at.size() && at.get(i + 1) + shift <= ms) i++;
         return i;
     }
 }
