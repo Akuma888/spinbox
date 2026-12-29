@@ -87,6 +87,7 @@ public final class Controller {
         accel = prefs.getBoolean("accel", true);
         gameSounds = prefs.getBoolean("gameSounds", true);
         colorArt = prefs.getBoolean("colorArt", true);
+        onlineLyrics = prefs.getBoolean("onlineLyrics", true);
         autoCacheGb = prefs.getInt("autoCacheGb", 0);
         awakeMode = prefs.getInt("awakeMode2", 3);
         ticksPerTurn = prefs.getInt("tpt", 24);
@@ -98,7 +99,7 @@ public final class Controller {
 
     public void savePrefs() {
         prefs.edit().putInt("theme", Theme.indexOf(theme)).putInt("haptics", haptics.level)
-                .putBoolean("click", clickOn).putBoolean("accel", accel).putBoolean("gameSounds", gameSounds).putBoolean("colorArt", colorArt).putInt("wifiKbps", player.wifiKbps).putInt("cellKbps", player.cellKbps)
+                .putBoolean("click", clickOn).putBoolean("accel", accel).putBoolean("gameSounds", gameSounds).putBoolean("colorArt", colorArt).putBoolean("onlineLyrics", onlineLyrics).putInt("wifiKbps", player.wifiKbps).putInt("cellKbps", player.cellKbps)
                 .putInt("autoCacheGb", autoCacheGb).putBoolean("dlCell", downloads.cellularOk)
                 .putBoolean("offlineOnly", player.offlineOnly).putBoolean("leveling", player.leveling).putInt("awakeMode2", awakeMode)
                 .putInt("tpt", ticksPerTurn).apply();
@@ -341,15 +342,23 @@ public final class Controller {
 
     private final LruCache<String, com.spinbox.player.model.Lyrics> lyrics = new LruCache<>(60);
     private final HashSet<String> lyricsLoading = new HashSet<>();
+    /** Look on LRCLIB when Plex has no (timed) lyrics. */
+    public boolean onlineLyrics;
+
+    void toggleOnlineLyrics() {
+        onlineLyrics = !onlineLyrics;
+        lyrics.evictAll();
+        savePrefs();
+    }
 
     /** The song's lyrics (empty if it has none), or null while they load. */
     public com.spinbox.player.model.Lyrics lyrics(Track t) {
         com.spinbox.player.model.Lyrics l = lyrics.get(t.ratingKey);
         if (l != null || lyricsLoading.contains(t.ratingKey)) return l;
         PlexLibrary lib = library();
-        if (lib == null) return new com.spinbox.player.model.Lyrics();
+        boolean online = onlineLyrics;
         lyricsLoading.add(t.ratingKey);
-        async(() -> lib.lyrics(t), r -> {
+        async(() -> com.spinbox.player.play.LyricsFinder.find(act.getApplicationContext(), lib, t, online), r -> {
             lyricsLoading.remove(t.ratingKey);
             lyrics.put(t.ratingKey, r);
         }, e -> main.postDelayed(() -> lyricsLoading.remove(t.ratingKey), 15000)); // then try again

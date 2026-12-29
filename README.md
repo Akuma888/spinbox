@@ -2,7 +2,7 @@
 
 An original click wheel music player for Plex, for the phone and tablet. The full plan is in [PLAN.md](PLAN.md).
 
-**Current state: v0.15.1**
+**Current state: v0.16.1**
 - **Offline (M6):** hold Select on an album, playlist or song and choose Download, or use the Downloads menu.
   - Auto-Cache keeps what you play.
   - Offline Only plays just what's on the phone.
@@ -17,7 +17,9 @@ An original click wheel music player for Plex, for the phone and tablet. The ful
   - Settings shows NO DATA if the server hasn't analyzed the music.
 - **Equalizer** (Settings): nine presets plus bass and treble. Boosts turn the music down slightly first, so loud songs do not distort.
 - **Lyrics:** press Select on Now Playing when a song has them. Timed ones follow the song; spin to look around, Select plays from that line.
-  - Your own lyric files come first. LyricFind lyrics are used only when the Plex server can really fetch them.
+  - They come from Plex (your own lyric files, then LyricFind when the server can fetch it), else from LRCLIB, a free community site.
+  - LRCLIB is sent only the title, artist, album and length. Turn it off with Settings > Online Lyrics.
+  - Lyrics are saved on the phone, so each song is looked up once.
 - **Streaming:** the playing song downloads first and the next one after it. If data runs low, playback refills once instead of stuttering.
 - **Android Auto:** Home, Playlists, Artists and Albums on the car screen, with covers, Up Next, shuffle and repeat. The phone app doesn't need to be open.
   - Voice: "Play ... on Spinbox" with an artist, song, "song by artist" or playlist. It answers within the Assistant's 10-second limit and copes with misheard names.

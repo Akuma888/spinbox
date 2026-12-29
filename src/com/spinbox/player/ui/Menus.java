@@ -343,6 +343,7 @@ public final class Menus {
                     ctl.player.save();
                 }))
                 .add(new Item("Equalizer").arrow().right(() -> ctl.player.eq.label()).onSelect(() -> ctl.push(new EqScreen(ctl))))
+                .add(new Item("Online Lyrics").right(() -> ctl.onlineLyrics ? "ON" : "OFF").onSelect(ctl::toggleOnlineLyrics))
                 .add(new Item("Volume Leveling").right(() -> ctl.player.levelingLabel()).onSelect(() -> {
                     ctl.player.setLeveling(!ctl.player.leveling);
                     ctl.savePrefs();
@@ -410,6 +411,7 @@ public final class Menus {
                 "Made by Brandon",
                 "",
                 "REFRESH theme: adapted from the Rockbox theme iPod reFresh Four by Ciprian Dragu, CC BY-SA 3.0.",
+                "Online lyrics: LRCLIB (lrclib.net).",
                 "TAPE theme: Modified/Derived from retroTape theme for iPod Video (CC-BY-SA 3.0) by Humberto Santana.",
                 "M5: polish",
                 "",

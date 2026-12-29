@@ -167,6 +167,10 @@ public final class LyricsScreen extends Screen {
             if (y < -row || y > g.h) continue;
             Row r = rows.get(i);
             boolean on = r.line == line && words.timed;
+            if (r.text.isEmpty()) { // an instrumental stretch
+                if (on) g.textCenter("*  *  *", y + 2, t.lcdInk);
+                continue;
+            }
             if (on) g.fill(0, y, g.w, row, t.lcdHiBg);
             g.textCenter(PixelFont.clean(r.text), y + 2, on ? t.lcdHiInk : words.timed ? t.lcdDim : t.lcdInk);
         }

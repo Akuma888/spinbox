@@ -37,6 +37,8 @@ public final class NowPlayingScreen extends Screen {
     /** Looks them up as each song comes on, so Select knows whether to offer them. */
     private boolean hasLyrics() {
         Track t = ctl.player.current();
+        // not while skipping through songs: each lookup is a request to somebody's server
+        if (t != lastSong || android.os.SystemClock.uptimeMillis() - songAt < 1200) return false;
         com.spinbox.player.model.Lyrics l = t == null ? null : ctl.lyrics(t);
         return l != null && !l.isEmpty();
     }

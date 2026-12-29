@@ -11,6 +11,21 @@ public final class Lyrics {
 
     public boolean isEmpty() { return lines.isEmpty(); }
 
+    /**
+     * Timings nobody could sing: a volunteer tapped through them (29 lines in 11 seconds, say). Even fast
+     * rap averages well over a second a line.
+     */
+    public boolean badTiming() {
+        return timed && at.size() >= 8 && (at.get(at.size() - 1) - at.get(0)) / (at.size() - 1) < 900;
+    }
+
+    /** Keep the words, forget the timing. */
+    public void untime() {
+        timed = false;
+        at.clear();
+        while (!lines.isEmpty() && lines.get(lines.size() - 1).isEmpty()) lines.remove(lines.size() - 1);
+    }
+
     /** The line being sung at ms, or -1 before the first. */
     public int lineAt(long ms) {
         int i = -1;
