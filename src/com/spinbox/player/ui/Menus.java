@@ -342,6 +342,10 @@ public final class Menus {
                     ctl.player.setRepeat((ctl.player.repeat + 1) % 3);
                     ctl.player.save();
                 }))
+                .add(new Item("Volume Leveling").right(() -> ctl.player.levelingLabel()).onSelect(() -> {
+                    ctl.player.setLeveling(!ctl.player.leveling);
+                    ctl.savePrefs();
+                }))
                 .add(new Item("Stay Awake").right(() -> new String[]{"OFF", "WIRELESS", "CHARGING", "ALWAYS"}[ctl.awakeMode]).onSelect(() -> {
                     ctl.awakeMode = (ctl.awakeMode + 1) % 4;
                     ctl.savePrefs();

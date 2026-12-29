@@ -144,6 +144,7 @@ public final class NameThatTrack extends GameScreen {
             else {
                 remaining = new ArrayList<>(pool);
                 Collections.shuffle(remaining, rnd);
+                ctl.player.loadLevels(new ArrayList<>(remaining.subList(Math.max(0, remaining.size() - 15), remaining.size())));
                 nextRound();
             }
         }, e -> loadError = PlexHttp.describe(e));
@@ -223,7 +224,7 @@ public final class NameThatTrack extends GameScreen {
             mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
             mp.setDataSource(c.src);
-            mp.setOnPreparedListener(p -> { p.setVolume(ctl.player.gain(), ctl.player.gain()); c.prepared = true; });
+            mp.setOnPreparedListener(p -> { float v = ctl.player.gain(t); p.setVolume(v, v); c.prepared = true; });
             mp.setOnErrorListener((p, w, x) -> { c.failed = true; return true; });
             mp.prepareAsync();
         } catch (Exception e) {

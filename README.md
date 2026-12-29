@@ -2,7 +2,7 @@
 
 An original click wheel music player for Plex, for the phone and tablet. The full plan is in [PLAN.md](PLAN.md).
 
-**Current state: M0–M6 + M8 (v0.8.0)**
+**Current state: v0.13.0**
 - **Offline (M6):** hold Select on an album, playlist or song and choose Download, or use the Downloads menu.
   - Auto-Cache keeps what you play.
   - Offline Only plays just what's on the phone.
@@ -10,7 +10,13 @@ An original click wheel music player for Plex, for the phone and tablet. The ful
 - **Settings:**
   - Streaming quality for Wi-Fi and cellular (Original / 320 / 192 / 128K MP3)
   - Sleep timer
-  - Five themes: Brick, Neon Arcade, Weather 95, Candy Grape, Candy Lime
+  - Seven themes: Brick, Neon Arcade, Weather 95, Candy Grape, Candy Lime, Refresh and Tape (the last two are ports of Rockbox themes, credited in About)
+- **Volume** moves 1% per wheel click, finer than the phone's own 15 steps.
+- **Volume Leveling** (on by default): plays songs at about the same loudness, using the Plex server's loudness analysis.
+  - Songs played in album order keep the album's own balance. It only turns songs down, never up.
+  - Settings shows NO DATA if the server hasn't analyzed the music.
+- **Streaming:** the playing song downloads first and the next one after it. If data runs low, playback refills once instead of stuttering.
+- **Search** covers every matching artist, album and song title, best matches first.
 - **Plex sees your listening:** what's playing shows in the Plex dashboard, plays are counted, and star ratings sync.
 - **Shuffle Songs** covers the whole library through a server play queue.
 - **Resume:** the queue and position survive closing the app.
@@ -36,12 +42,13 @@ powershell -ExecutionPolicy Bypass -File tools\build_app.ps1 -Device 192.168.1.6
 - Output: `build\Spinbox.apk`, also copied to Downloads.
 - Use `-NoInstall` to just build.
 - Find the wireless debugging ports with `adb mdns services`.
+- If a device needs pairing again: `tools\pair_phone.ps1` (add `-Tablet` for the tablet).
 - The launcher icon comes from `tools\make_icon.ps1`.
 
 ## Controls
 | Wheel | Action |
 |---|---|
-| Circular drag | Scroll (clockwise = down). Fast spins accelerate long lists and show a big letter. |
+| Circular drag | Scroll (clockwise = down). A fast spin in a long A-Z list jumps letter by letter. |
 | Center | Select. **Hold** for options: on a song, Play Next/Add to Queue/Go to Album/Artist; on Now Playing, Up Next. |
 | Menu (top) | Back. **Hold** to jump to the Main Menu. In a game, pause. |
 | Play/Pause (bottom) | Toggle. **Hold** to stop and clear the queue. |
@@ -51,6 +58,10 @@ powershell -ExecutionPolicy Bypass -File tools\build_app.ps1 -Device 192.168.1.6
 - **Settings:**
   - Plex
   - Sleep timer
+  - Shuffle and repeat
+  - Volume leveling
+  - Stay awake
+  - Offline only, auto-cache, download on cell
   - Wi-Fi and cell quality
   - Theme
   - Album art (color or LCD)

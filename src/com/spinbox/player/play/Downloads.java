@@ -219,6 +219,7 @@ public final class Downloads {
             if (lib == null) { failed++; continue; }
             try {
                 File f = fetch(lib, t);
+                try { Levels.get(ctx).fetch(lib, Collections.singletonList(t)); } catch (Exception ignored) {} // to level it offline
                 Entry e = new Entry();
                 e.track = t;
                 e.file = f.getPath();

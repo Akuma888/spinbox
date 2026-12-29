@@ -88,6 +88,7 @@ public final class Controller {
         accel = prefs.getBoolean("accel", true);
         gameSounds = prefs.getBoolean("gameSounds", true);
         colorArt = prefs.getBoolean("colorArt", true);
+        player.leveling = prefs.getBoolean("leveling", true);
         player.wifiKbps = prefs.getInt("wifiKbps", 0);
         player.cellKbps = prefs.getInt("cellKbps", 192);
         autoCacheGb = prefs.getInt("autoCacheGb", 0);
@@ -106,7 +107,7 @@ public final class Controller {
         prefs.edit().putInt("theme", Theme.indexOf(theme)).putInt("haptics", haptics.level)
                 .putBoolean("click", clickOn).putBoolean("accel", accel).putBoolean("gameSounds", gameSounds).putBoolean("colorArt", colorArt).putInt("wifiKbps", player.wifiKbps).putInt("cellKbps", player.cellKbps)
                 .putInt("autoCacheGb", autoCacheGb).putBoolean("dlCell", downloads.cellularOk)
-                .putBoolean("offlineOnly", player.offlineOnly).putInt("awakeMode2", awakeMode)
+                .putBoolean("offlineOnly", player.offlineOnly).putBoolean("leveling", player.leveling).putInt("awakeMode2", awakeMode)
                 .putInt("tpt", ticksPerTurn).apply();
         downloads.autoCap = autoCacheGb * (1L << 30);
         downloads.trim();

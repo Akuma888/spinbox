@@ -79,6 +79,7 @@ public final class Player {
     private Player(Context ctx) {
         this.ctx = ctx;
         downloads = Downloads.get(ctx);
+        levels = Levels.get(ctx);
         java.io.File[] stale = new java.io.File(ctx.getCacheDir(), "stream").listFiles();
         if (stale != null) for (java.io.File f : stale) f.delete(); // temp files from a previous run
         am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
@@ -116,7 +117,7 @@ public final class Player {
     public int size() { return queue.size(); }
     public Track at(int i) { return queue.get(i); }
     public boolean isPlaying() { return playWhenReady && hasQueue(); }
-    public boolean isBuffering() { return playWhenReady && hasQueue() && !curPrepared; }
+    public boolean isBuffering() { return playWhenReady && hasQueue() && (!curPrepared || holding); }
 
     public long position() {
         if (cur != null && curPrepared) {
@@ -366,8 +367,8 @@ public final class Player {
         return volPct;
     }
 
-    /** Our playback level on top of the phone's volume, for other sounds that should match the music. */
-    public float gain() { return gain; }
+    /** Our playback level for a song on top of the phone's volume, for clips that should match the music. */
+    public float gain(Track t) { return leveling ? gain * levels.level(t, false) : gain; }
 
     private void syncVolume() {
         int idx = am.getStreamVolume(AudioManager.STREAM_MUSIC);
@@ -442,13 +443,79 @@ public final class Player {
         return type;
     }
 
-    private void applyGain() { applyGain(cur); applyGain(nxt); }
+    private void applyGain() {
+        applyGain(cur, curLevel);
+        applyGain(nxt, levelAt(nxtIndex));
+    }
 
-    private void applyGain(MediaPlayer mp) {
+    private void applyGain(MediaPlayer mp, float level) {
         if (mp == null) return;
-        float g = ducked ? gain * 0.2f : gain;
+        float g = gain * level * (ducked ? 0.2f : 1);
         try { mp.setVolume(g, g); } catch (IllegalStateException ignored) {}
     }
+
+    // ---------------------------------------------------------------- volume leveling
+
+    /** Play every song at about the same loudness (needs the Plex server's loudness analysis). */
+    public boolean leveling = true;
+    private final Levels levels;
+    private final ExecutorService levelBg = Executors.newSingleThreadExecutor();
+    private float curLevel = 1;
+    private boolean levelsPrimed;
+
+    /** "ON", "OFF", or "NO DATA" when the server hasn't analyzed the music. */
+    public String levelingLabel() { return !leveling ? "OFF" : levels.noData() ? "NO DATA" : "ON"; }
+
+    public void setLeveling(boolean on) {
+        leveling = on;
+        if (on) loadLevels();
+        applyGain();
+        glideLevel();
+    }
+
+    /** The level for a queue position. Played as part of an album, songs keep the album's own dynamics. */
+    private float levelAt(int i) {
+        if (!leveling || i < 0 || i >= queue.size()) return 1;
+        Track t = queue.get(i);
+        boolean album = !shuffle && t.albumKey != null
+                && (i > 0 && t.albumKey.equals(queue.get(i - 1).albumKey)
+                || i + 1 < queue.size() && t.albumKey.equals(queue.get(i + 1).albumKey));
+        return levels.level(t, album);
+    }
+
+    /** Look up the current and coming songs (and any downloads we haven't yet) ahead of time. */
+    private void loadLevels() {
+        if (!leveling || !hasQueue()) return;
+        List<Track> want = new ArrayList<>(queue.subList(index, Math.min(queue.size(), index + 25)));
+        want.addAll(downloads.tracks(false));
+        loadLevels(want);
+    }
+
+    public void loadLevels(List<Track> want) {
+        PlexLibrary l = libs == null ? lib : libs.get();
+        if (!leveling || l == null) return;
+        levelBg.execute(() -> {
+            boolean learned = false;
+            try { learned = levels.fetch(l, want); } catch (Exception ignored) {}
+            if (learned) main.post(() -> { applyGain(); glideLevel(); });
+        });
+    }
+
+    /** Ease the playing song to its level when that arrives (or changes) mid-song. */
+    private void glideLevel() {
+        main.removeCallbacks(glide);
+        main.post(glide);
+    }
+
+    private final Runnable glide = new Runnable() {
+        @Override
+        public void run() {
+            float to = levelAt(index), d = to - curLevel;
+            curLevel = Math.abs(d) < 0.03f ? to : curLevel + Math.signum(d) * 0.03f;
+            applyGain(cur, curLevel);
+            if (curLevel != to) main.postDelayed(this, 40);
+        }
+    };
 
     private final Runnable volumeSaver = () -> ctx().getSharedPreferences("spinbox", Context.MODE_PRIVATE).edit()
             .putInt("volPct", volPct).putInt("volIdx", volIdx).putFloat("volGain", gain).apply();
@@ -497,6 +564,7 @@ public final class Player {
 
     public void pause() {
         playWhenReady = false;
+        endHold();
         if (cur != null && curPrepared) {
             try { cur.pause(); } catch (IllegalStateException ignored) {}
         }
@@ -507,9 +575,7 @@ public final class Player {
         if (!hasQueue() || !requestFocus()) return;
         playWhenReady = true;
         if (cur == null) startTrack(index, true, pendingSeek);
-        else if (curPrepared) {
-            try { cur.start(); } catch (IllegalStateException ignored) {}
-        }
+        else if (curPrepared) startCur();
         changed();
     }
 
@@ -606,8 +672,12 @@ public final class Player {
         index = 0;
     }
 
-    /** Kept for the UI's heartbeat; the real player needs no ticking. */
-    public void update(long now) {}
+    /** The UI's heartbeat: once Plex is reachable, look up levels for the restored queue. */
+    public void update(long now) {
+        if (levelsPrimed || !hasQueue() || libs == null || libs.get() == null) return;
+        levelsPrimed = true;
+        loadLevels();
+    }
 
     // ---------------------------------------------------------------- MediaPlayer plumbing
 
@@ -618,6 +688,7 @@ public final class Player {
             if (j >= queue.size()) { message = "NOT DOWNLOADED"; pause(); return; }
             i = j;
         }
+        endHold();
         release(cur);
         cur = null;
         dropNext();
@@ -628,6 +699,7 @@ public final class Player {
         pendingSeek = seekMs;
         playWhenReady = play && requestFocus();
         if (lib == null && libs != null) lib = libs.get();
+        loadLevels();
         cur = create(queue.get(i), false);
         curLocal = curLocalNext;
         loadArt();
@@ -740,14 +812,16 @@ public final class Player {
     }
 
     private void onPrepared(MediaPlayer mp) {
-        applyGain(mp);
         if (mp == cur) {
+            curLevel = levelAt(index);
+            applyGain(mp, curLevel);
             curPrepared = true;
             if (pendingSeek > 0) mp.seekTo((int) pendingSeek);
-            if (playWhenReady) mp.start();
+            if (playWhenReady) startCur();
             changed();
             prepareNext();
         } else if (mp == nxt) {
+            applyGain(mp, levelAt(nxtIndex));
             nxtPrepared = true;
             if (cur != null && curPrepared) {
                 try { cur.setNextMediaPlayer(nxt); } catch (Exception ignored) {}
@@ -771,7 +845,10 @@ public final class Player {
             curPrepared = true;
             curTranscoded = false;
             pendingSeek = 0;
+            curLevel = levelAt(index);
+            applyGain(cur, curLevel);
             release(old);
+            loadLevels();
             loadArt();
             changed();
             prepareNext();
@@ -866,9 +943,88 @@ public final class Player {
         dropNext();
         int ni = nextIndex();
         if (ni < 0 || cur == null || sleepEndOfSong) return;
+        StreamSource src = sources.get(cur);
+        if (src != null && !src.finished() && duration() - position() > 25000) { // the playing song gets the connection first
+            nextWaiting = true;
+            watch();
+            return;
+        }
         nxtIndex = ni;
         nxt = create(queue.get(ni), false);
     }
+
+    // ---------------------------------------------------------------- slow connections
+    //
+    // One song downloads at a time: the next waits until the playing one is all here. If the download falls
+    // behind the music, playback holds until a few seconds are ready, instead of stuttering on every scrap.
+
+    private static final float LOW_S = 1, READY_S = 5;
+    private boolean nextWaiting, holding;
+    private PowerManager.WakeLock holdLock;
+
+    /** Seconds of music downloaded past the play position; a big number when it's not a concern. */
+    private float ahead() {
+        StreamSource src = cur == null ? null : sources.get(cur);
+        if (src == null || src.finished()) return 9999;
+        float dur = duration() / 1000f, pos = position() / 1000f;
+        long len = src.length();
+        int kbps = onCellular() ? cellKbps : wifiKbps;
+        float bytesPerSec = len > 0 && dur > 0 ? len / dur : (kbps > 0 && !curTranscoded ? kbps : 320) * 125f;
+        float gap = src.have() - pos * bytesPerSec;
+        if (len > 0 && gap < -StreamSource.FAR) return 9999; // jumped far ahead: that part is fetched directly
+        return gap / bytesPerSec;
+    }
+
+    private void startCur() {
+        if (ahead() < READY_S) {
+            hold();
+            return;
+        }
+        endHold();
+        try { cur.start(); } catch (IllegalStateException ignored) {}
+        watch();
+    }
+
+    private void hold() {
+        holding = true;
+        if (holdLock == null) {
+            holdLock = ((PowerManager) ctx.getSystemService(Context.POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "spinbox:buffer");
+            holdLock.setReferenceCounted(false);
+        }
+        holdLock.acquire(120000); // a paused player doesn't keep the phone awake by itself
+        watch();
+    }
+
+    private void endHold() {
+        holding = false;
+        if (holdLock != null && holdLock.isHeld()) holdLock.release();
+    }
+
+    private void watch() {
+        main.removeCallbacks(watcher);
+        main.postDelayed(watcher, 250);
+    }
+
+    private final Runnable watcher = new Runnable() {
+        @Override
+        public void run() {
+            if (cur == null || !curPrepared) return;
+            float s = ahead();
+            if (holding) {
+                if (s >= READY_S) { startCur(); changed(); return; }
+            } else if (playWhenReady && s < LOW_S) {
+                try { cur.pause(); } catch (IllegalStateException ignored) {}
+                android.util.Log.i("Spinbox", "buffer low at " + position() / 1000 + " s: refilling");
+                hold();
+                changed();
+                return;
+            }
+            StreamSource src = sources.get(cur);
+            boolean busy = src != null && !src.finished();
+            if (nextWaiting && (!busy || duration() - position() <= 25000)) prepareNext();
+            if (busy || holding || nextWaiting) watch();
+        }
+    };
 
     /** The queue or repeat changed: re-pick the track we pre-load. */
     private void refreshNext() {
@@ -877,6 +1033,7 @@ public final class Player {
     }
 
     private void dropNext() {
+        nextWaiting = false;
         if (nxt != null) {
             if (cur != null && curPrepared) {
                 try { cur.setNextMediaPlayer(null); } catch (Exception ignored) {}

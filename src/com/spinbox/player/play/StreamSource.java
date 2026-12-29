@@ -19,7 +19,7 @@ import java.util.Map;
  * a seek) are fetched directly with a small ranged request.
  */
 public final class StreamSource extends MediaDataSource {
-    private static final long FAR = 512 * 1024;
+    static final long FAR = 512 * 1024;
 
     private final String url;
     private final Map<String, String> headers;
@@ -51,8 +51,15 @@ public final class StreamSource extends MediaDataSource {
         return c;
     }
 
+    /** Bytes downloaded so far, from the start. */
+    long have() { return have; }
+    /** Total bytes, or -1 while unknown (server conversions until they finish). */
+    long length() { return length; }
+    /** Nothing more is coming: all here, or given up. */
+    boolean finished() { return done || failed || closed; }
+
     private void download() {
-        long pos = 0;
+        long pos = 0, t0 = android.os.SystemClock.elapsedRealtime();
         int failures = 0;
         try (RandomAccessFile out = new RandomAccessFile(file, "rw")) {
             while (!closed && !done) {
@@ -108,6 +115,8 @@ public final class StreamSource extends MediaDataSource {
             failed = true;
         }
         synchronized (this) { notifyAll(); }
+        long ms = Math.max(1, android.os.SystemClock.elapsedRealtime() - t0);
+        android.util.Log.i("Spinbox", "stream " + (done ? "done" : closed ? "dropped" : "failed") + ": " + (pos >> 10) + " KB in " + ms / 1000 + " s, " + pos * 8 / ms + " kbps");
     }
 
     @Override

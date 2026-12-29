@@ -145,6 +145,30 @@ public final class PlexLibrary {
         return t;
     }
 
+    /** Loudness analysis for songs: ratingKey -> {song gain, album gain} in dB. Unanalyzed songs are left out. */
+    public java.util.Map<String, float[]> levels(List<String> keys) throws IOException {
+        java.util.Map<String, float[]> out = new java.util.HashMap<>();
+        if (keys.isEmpty()) return out;
+        JSONArray a = metadata(get("/library/metadata/" + String.join(",", keys)));
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject m = a.optJSONObject(i);
+            JSONArray media = m == null ? null : m.optJSONArray("Media");
+            JSONObject first = media == null ? null : media.optJSONObject(0);
+            JSONArray parts = first == null ? null : first.optJSONArray("Part");
+            JSONObject part = parts == null ? null : parts.optJSONObject(0);
+            JSONArray streams = part == null ? null : part.optJSONArray("Stream");
+            for (int j = 0; streams != null && j < streams.length(); j++) {
+                JSONObject s = streams.optJSONObject(j);
+                if (s == null || s.optInt("streamType") != 2) continue; // 2 = audio
+                double g = s.optDouble("gain", Double.NaN), ag = s.optDouble("albumGain", g);
+                if (Double.isNaN(g)) continue;
+                out.put(m.optString("ratingKey"), new float[]{(float) g, (float) (Double.isNaN(ag) ? g : ag)});
+                break;
+            }
+        }
+        return out;
+    }
+
     private static List<Track> tracks(JSONObject mc) {
         List<Track> out = new ArrayList<>();
         JSONArray a = metadata(mc);
