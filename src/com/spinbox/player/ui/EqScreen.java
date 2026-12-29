@@ -11,19 +11,24 @@ import com.spinbox.player.play.Output;
 public final class EqScreen extends Screen {
     private static final int FOR = 0, PRESET = 1, BASS = 2, TREBLE = 3, RESET = 4, DEVICE = 5;
     private static final float[] SHOW_HZ = {60, 120, 230, 460, 910, 1800, 3600, 7000, 14000};
-    private int sel, at;
+    private int sel, at, playing; // at = whose settings are shown, playing = where the music is
     private boolean adjusting;
 
     public EqScreen(Controller ctl) {
         super(ctl, "EQUALIZER");
         hiTitle = "Equalizer";
-        at = ctl.player.output.place();
+        at = playing = ctl.player.output.place();
     }
 
     private int rows() { return ctl.player.output.bluetooth() == null ? 5 : 6; }
 
-    /** The row, in case the Bluetooth device just left. */
+    /** The selected row, after following the music if it just moved (headphones on or off, the car). */
     private int row() {
+        int now = ctl.player.output.place();
+        if (now != playing) {
+            playing = at = now;
+            adjusting = false; // so a spin meant for one doesn't change the other
+        }
         if (sel >= rows()) { sel = rows() - 1; adjusting = false; }
         return sel;
     }
@@ -47,7 +52,7 @@ public final class EqScreen extends Screen {
         if (row == DEVICE) {
             int was = o.place();
             o.setBluetoothPlace(was + dir);
-            at = o.place();
+            at = playing = o.place();
             return at != was;
         }
         Eq e = ctl.player.eq;
