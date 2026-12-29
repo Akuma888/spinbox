@@ -37,7 +37,10 @@ public final class Downloads {
         public Track track;
         public String file;
         public long size, lastUsed;
-        public boolean pinned;
+        /** pinned: you downloaded it. kept: it is in a playlist kept on the phone (see Keeper). Neither: auto-cached. */
+        public boolean pinned, kept;
+
+        boolean cached() { return !pinned && !kept; }
     }
 
     private static Downloads instance;
@@ -110,13 +113,73 @@ public final class Downloads {
 
     public synchronized int count(boolean pinned) {
         int n = 0;
-        for (Entry e : entries.values()) if (e.pinned == pinned) n++;
+        for (Entry e : entries.values()) if (pinned ? e.pinned : e.cached()) n++;
         return n;
+    }
+
+    /** Songs on the phone, for any reason. */
+    public synchronized int total() { return entries.size(); }
+
+    public synchronized boolean isCached(Track t) {
+        Entry e = t == null ? null : entries.get(t.ratingKey);
+        return e != null && e.cached();
+    }
+
+    // ---------------------------------------------------------------- for kept playlists
+
+    File dir() { return dir; }
+
+    synchronized long keptBytes() {
+        long n = 0;
+        for (Entry e : entries.values()) if (e.kept) n += e.size;
+        return n;
+    }
+
+    /** The song is in a kept playlist. False if it still has to be fetched. */
+    synchronized boolean markKept(Track t) {
+        if (!has(t)) return false;
+        Entry e = entries.get(t.ratingKey);
+        if (!e.kept) { e.kept = true; save(); }
+        return true;
+    }
+
+    synchronized void putKept(Track t, File f) {
+        Entry e = entries.get(t.ratingKey);
+        if (e == null) e = new Entry();
+        else if (!f.getPath().equals(e.file)) new File(e.file).delete();
+        e.track = t;
+        e.file = f.getPath();
+        e.size = f.length();
+        e.kept = true;
+        e.lastUsed = System.currentTimeMillis();
+        entries.put(t.ratingKey, e);
+        save();
+    }
+
+    /** Let go of songs no kept playlist has any more; ones you downloaded yourself stay. */
+    synchronized void unkeep(java.util.Set<String> stillWanted) {
+        boolean changed = false;
+        for (java.util.Iterator<Entry> it = entries.values().iterator(); it.hasNext(); ) {
+            Entry e = it.next();
+            if (!e.kept || stillWanted.contains(e.track.ratingKey)) continue;
+            e.kept = false;
+            changed = true;
+            if (e.pinned) continue;
+            new File(e.file).delete();
+            it.remove();
+        }
+        if (changed) save();
     }
 
     public synchronized long bytes(boolean pinned) {
         long n = 0;
-        for (Entry e : entries.values()) if (e.pinned == pinned) n += e.size;
+        for (Entry e : entries.values()) if (pinned ? e.pinned : e.cached()) n += e.size;
+        return n;
+    }
+
+    public synchronized long totalBytes() {
+        long n = 0;
+        for (Entry e : entries.values()) n += e.size;
         return n;
     }
 
@@ -151,8 +214,12 @@ public final class Downloads {
     }
 
     public synchronized void remove(Track t) {
-        Entry e = entries.remove(t.ratingKey);
-        if (e != null) new File(e.file).delete();
+        Entry e = entries.get(t.ratingKey);
+        if (e != null && e.kept) e.pinned = false; // a kept playlist still needs it
+        else if (e != null) {
+            entries.remove(t.ratingKey);
+            new File(e.file).delete();
+        }
         save();
     }
 
@@ -169,7 +236,7 @@ public final class Downloads {
         long used = bytes(false);
         if (used <= cap) return;
         List<Entry> cached = new ArrayList<>();
-        for (Entry e : entries.values()) if (!e.pinned) cached.add(e);
+        for (Entry e : entries.values()) if (e.cached()) cached.add(e);
         Collections.sort(cached, (a, b) -> Long.compare(a.lastUsed, b.lastUsed));
         for (Entry e : cached) {
             if (used <= cap) break;
@@ -273,7 +340,7 @@ public final class Downloads {
             JSONArray a = new JSONArray();
             for (Entry e : entries.values()) {
                 JSONObject o = Player.toJson(e.track);
-                o.put("_f", e.file).put("_s", e.size).put("_p", e.pinned).put("_u", e.lastUsed);
+                o.put("_f", e.file).put("_s", e.size).put("_p", e.pinned).put("_k", e.kept).put("_u", e.lastUsed);
                 a.put(o);
             }
             File tmp = new File(index.getPath() + ".tmp");
@@ -298,6 +365,7 @@ public final class Downloads {
                 e.file = o.optString("_f");
                 e.size = o.optLong("_s");
                 e.pinned = o.optBoolean("_p");
+                e.kept = o.optBoolean("_k");
                 e.lastUsed = o.optLong("_u");
                 if (e.track.ratingKey != null && new File(e.file).exists()) entries.put(e.track.ratingKey, e);
             }

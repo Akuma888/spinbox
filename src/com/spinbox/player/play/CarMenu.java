@@ -89,10 +89,10 @@ public final class CarMenu {
             out.add(song("shuffle|all", "Shuffle Songs", "Your whole library", icon("car_shuffle")));
             out.add(folder("recent", "Recently Added", null, icon("car_recent"), STYLE_GRID));
             out.add(folder("genres", "Genres", null, icon("car_genre"), STYLE_LIST));
-            int n = downloads.count(true) + downloads.count(false);
+            int n = downloads.total();
             if (n > 0) out.add(folder("downloads", "Downloads", n == 1 ? "1 song" : n + " songs", icon("car_download"), STYLE_LIST));
         } else if (id.equals("playlists")) {
-            for (Artist a : lib().playlists()) out.add(folder("playlist:" + a.ratingKey, a.title, null, art(a.thumb, "car_playlist"), STYLE_LIST));
+            for (Artist a : playlists()) out.add(folder("playlist:" + a.ratingKey, a.title, null, art(a.thumb, "car_playlist"), STYLE_LIST));
         } else if (id.equals("artists") || id.equals("albums")) {
             byLetter(out, id.equals("artists"));
         } else if (id.startsWith("ar:") || id.startsWith("al:")) {
@@ -115,6 +115,23 @@ public final class CarMenu {
                 out.add(song("t|" + id + "|" + t.ratingKey, t.title, t.artist, isAlbum ? null : art(t.thumb, "car_album")));
         } else throw new Say("That menu isn't available");
         return out;
+    }
+
+    /** The server's playlists; without a connection, the ones kept on the phone. */
+    private List<Artist> playlists() throws Exception {
+        try {
+            return lib().playlists();
+        } catch (java.io.IOException e) {
+            List<Artist> out = new ArrayList<>();
+            for (Keeper.Kept k : Keeper.get(ctx).lists()) {
+                Artist a = new Artist();
+                a.ratingKey = k.key;
+                a.title = k.title;
+                out.add(a);
+            }
+            if (out.isEmpty()) throw e;
+            return out;
+        }
     }
 
     /** Artists or albums: one list if it's short, else a folder per letter. */
@@ -245,7 +262,15 @@ public final class CarMenu {
         if (l != null) return l;
         String key = id.substring(id.indexOf(':') + 1);
         if (id.startsWith("album:")) l = lib().albumTracks(key);
-        else if (id.startsWith("playlist:")) l = lib().playlistTracks(key);
+        else if (id.startsWith("playlist:")) {
+            try {
+                l = lib().playlistTracks(key);
+            } catch (java.io.IOException e) { // no connection: what's on the phone
+                l = Keeper.get(ctx).ready(key);
+                if (l.isEmpty()) throw e;
+                return l;
+            }
+        }
         else if (id.startsWith("artist:")) l = lib().artistTracks(key);
         else throw new Say("That can't be played");
         recent.put(id, l);
@@ -504,7 +529,7 @@ public final class CarMenu {
             String word = Spoken.keyword(said);
             java.util.concurrent.Future<List<PlexLibrary.Hit>> loose = word.isEmpty() || word.equalsIgnoreCase(said) ? null
                     : ask(() -> l.titled("artist", word, 200, null));
-            java.util.concurrent.Future<List<Artist>> lists = ask(l::playlists);
+            java.util.concurrent.Future<List<Artist>> lists = ask(CarMenu.this::playlists);
 
             List<Artist> pl = get(lists);
             Artist bestList = null;

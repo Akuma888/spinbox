@@ -3,8 +3,8 @@
      M0 = wheel prototype with a fake library. Built by: tools/build_app.ps1 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.spinbox.player"
-    android:versionCode="30"
-    android:versionName="0.17.2">
+    android:versionCode="31"
+    android:versionName="0.18.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -13,6 +13,9 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- playlists kept on the phone: long downloads, and checking for changes after a restart -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- to ask Android Auto whether the phone is showing on a car screen -->
     <queries>
@@ -46,6 +49,14 @@
             android:name="com.spinbox.player.play.PlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <service
+            android:name="com.spinbox.player.play.KeepService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name="com.spinbox.player.play.KeepJob"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- Android Auto: menus and playback (CarService only answers apps on its list) -->
         <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
         <service

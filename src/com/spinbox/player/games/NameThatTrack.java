@@ -218,7 +218,7 @@ public final class NameThatTrack extends GameScreen {
             int durS = (int) (t.durationMs / 1000);
             int off = (int) (durS * (0.25f + rnd.nextFloat() * 0.3f));
             File tmp = new File(new File(ctl.view().getContext().getCacheDir(), "clips"), "clip-" + (++seq) + ".mp3");
-            c.src = new StreamSource(lib.clipUrl(t, off, 160), lib.streamHeaders(), tmp);
+            c.src = new StreamSource(lib.clipUrl(t, off, 160, seq % 2), lib.streamHeaders("-clip" + seq % 2), tmp); // the next clip loads beside this one
             MediaPlayer mp = new MediaPlayer();
             c.mp = mp;
             mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)

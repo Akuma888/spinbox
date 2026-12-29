@@ -20,6 +20,8 @@ import java.util.Map;
  */
 public final class StreamSource extends MediaDataSource {
     static final long FAR = 512 * 1024;
+    /** Songs being streamed right now; background downloads wait for them. */
+    static final java.util.concurrent.atomic.AtomicInteger ACTIVE = new java.util.concurrent.atomic.AtomicInteger();
 
     private final String url;
     private final Map<String, String> headers;
@@ -60,6 +62,7 @@ public final class StreamSource extends MediaDataSource {
 
     private void download() {
         long pos = 0, t0 = android.os.SystemClock.elapsedRealtime();
+        ACTIVE.incrementAndGet();
         int failures = 0;
         try (RandomAccessFile out = new RandomAccessFile(file, "rw")) {
             while (!closed && !done) {
@@ -114,6 +117,7 @@ public final class StreamSource extends MediaDataSource {
         } catch (IOException e) {
             failed = true;
         }
+        ACTIVE.decrementAndGet();
         synchronized (this) { notifyAll(); }
         long ms = Math.max(1, android.os.SystemClock.elapsedRealtime() - t0);
         android.util.Log.i("Spinbox", "stream " + (done ? "done" : closed ? "dropped" : "failed") + ": " + (pos >> 10) + " KB in " + ms / 1000 + " s, " + pos * 8 / ms + " kbps");

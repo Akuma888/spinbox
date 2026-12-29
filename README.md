@@ -2,8 +2,12 @@
 
 An original click wheel music player for Plex, for the phone and tablet. The full plan is in [PLAN.md](PLAN.md).
 
-**Current state: v0.17.2**
+**Current state: v0.18.0**
 - **Offline (M6):** hold Select on an album, playlist or song and choose Download, or use the Downloads menu.
+  - **Keep on Phone:** hold Select on a playlist. Its songs are downloaded and follow the playlist as it changes, on Wi-Fi only, up to Downloads > Playlist Space (20 GB to start; 3 GB always stays free).
+    - MP3, AAC and Ogg files are copied as they are; FLAC and the rest become 320K MP3.
+    - One transfer at a time (the server cuts off a second one), and it steps aside while you stream.
+    - A background check runs every 6 hours or so. Kept playlists also show in the car without a connection.
   - Auto-Cache keeps what you play.
   - Offline Only plays just what's on the phone.
 - **Games:** Ring Breaker, Stack Drop, Name That Track (clips from your library) and Orbit Defense.

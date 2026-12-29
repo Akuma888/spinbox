@@ -752,7 +752,7 @@ public final class Player {
 
     /** The UI's heartbeat: once Plex is reachable, look up levels for the restored queue. */
     public void update(long now) {
-        if (!carWarmed && libs != null && libs.get() != null) { carWarmed = true; car.warm(); }
+        if (!carWarmed && libs != null && libs.get() != null) { carWarmed = true; car.warm(); Keeper.get(ctx).appOpened(); }
         if (levelsPrimed || !hasQueue() || libs == null || libs.get() == null) return;
         levelsPrimed = true;
         loadLevels();

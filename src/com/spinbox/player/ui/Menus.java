@@ -133,7 +133,7 @@ public final class Menus {
             for (Artist p : pls)
                 s.add(new Item(p.title).arrow().onSelect(() -> ctl.push(new LoadingScreen(ctl, p.title, "LOADING",
                         () -> lib.playlistTracks(p.ratingKey), (List<Track> l) -> songs(ctl, lib, p.title, l))))
-                        .onHold(() -> ctl.push(downloadOptions(ctl, p.title, () -> lib.playlistTracks(p.ratingKey)))));
+                        .onHold(() -> ctl.push(playlistOptions(ctl, p.ratingKey, p.title, () -> lib.playlistTracks(p.ratingKey)))));
             return s;
         });
     }
@@ -219,6 +219,28 @@ public final class Menus {
         return downloadOptions(ctl, al.title, () -> lib.albumTracks(al.ratingKey));
     }
 
+    /** Hold-Select options for a playlist: keep it on the phone and in step, or download it once. */
+    static Screen playlistOptions(Controller ctl, String key, String title, java.util.concurrent.Callable<List<Track>> tracks) {
+        com.spinbox.player.play.Keeper k = com.spinbox.player.play.Keeper.get(ctl.act);
+        ListScreen s = new ListScreen(ctl, title);
+        if (k.keeps(key)) s.add(new Item("Stop Keeping").onSelect(() -> {
+            k.drop(key);
+            ctl.pop();
+            ctl.toast("REMOVED FROM PHONE");
+        }));
+        else s.add(new Item("Keep on Phone").onSelect(() -> {
+            k.keep(key, title);
+            ctl.pop();
+            ctl.toast(k.status().startsWith("WAITING") ? "WILL START ON WI-FI" : "DOWNLOADING");
+        }));
+        return s.add(new Item("Download Once").onSelect(() -> ctl.replace(new LoadingScreen(ctl, title, "LOADING", tracks, (List<Track> l) -> {
+                    int n = ctl.downloads.download(l, true);
+                    ctl.toast(n == 0 ? "ALREADY DOWNLOADED" : "DOWNLOADING " + n + " SONGS");
+                    return null;
+                }))))
+                .add(new Item("Cancel").onSelect(ctl::pop));
+    }
+
     /** Hold-Select options for an album or playlist: download it (kept until removed) or remove it. */
     static Screen downloadOptions(Controller ctl, String title, java.util.concurrent.Callable<List<Track>> tracks) {
         return new ListScreen(ctl, title)
@@ -245,6 +267,13 @@ public final class Menus {
             items.clear();
             com.spinbox.player.play.Downloads d = ctl.downloads;
             List<Track> mine = d.tracks(true), all = d.tracks(false);
+            com.spinbox.player.play.Keeper k = com.spinbox.player.play.Keeper.get(ctl.act);
+            for (com.spinbox.player.play.Keeper.Kept p : k.lists())
+                add(new Item(p.title).right(() -> p.songs.isEmpty() ? "..." : p.have + "/" + p.songs.size()).arrow()
+                        .onSelect(() -> ctl.push(songs(ctl, ctl.library(), p.title, k.ready(p.key))))
+                        .onHold(() -> ctl.push(playlistOptions(ctl, p.key, p.title, () -> ctl.library().playlistTracks(p.key)))));
+            if (!k.lists().isEmpty()) add(new Item("Playlist Sync").right(k::status).onSelect(k::start));
+            add(new Item("Playlist Space").right(() -> k.limitGb() + " GB").onSelect(k::nextLimit));
             add(new Item("Songs").right(() -> String.valueOf(d.count(true))).arrow()
                     .onSelect(() -> ctl.push(songs(ctl, ctl.library(), "Downloads", mine))));
             add(new Item("Albums").right(() -> String.valueOf(albumsOf(mine).size())).arrow()
@@ -259,19 +288,19 @@ public final class Menus {
                 ctl.playList(l, 0);
             }));
             add(new Item("Queue").right(() -> d.queued() == 0 ? "DONE" : d.queued() + " LEFT"));
-            add(new Item("Storage").right(() -> com.spinbox.player.play.Downloads.size(d.bytes(true) + d.bytes(false))));
+            add(new Item("Storage").right(() -> com.spinbox.player.play.Downloads.size(d.totalBytes())));
             add(new Item("Delete All").arrow().onSelect(() -> ctl.push(new ListScreen(ctl, "Delete All?")
                     .add(new Item("No").onSelect(ctl::pop))
-                    .add(new Item("Yes, Delete All").onSelect(() -> { d.removeAll(); ctl.pop(); ctl.toast("DELETED"); })))));
+                    .add(new Item("Yes, Delete All").onSelect(() -> { k.clear(); d.removeAll(); ctl.pop(); ctl.toast("DELETED"); })))));
             reselect(keep);
         }
 
-        @Override public boolean animating(long now) { return ctl.downloads.queued() > 0 || super.animating(now); }
+        @Override public boolean animating(long now) { return ctl.downloads.queued() > 0 || com.spinbox.player.play.Keeper.get(ctl.act).working() || super.animating(now); }
     }
 
     private static List<Track> cachedOnly(com.spinbox.player.play.Downloads d) {
         List<Track> out = new java.util.ArrayList<>();
-        for (Track t : d.tracks(false)) if (!d.isPinned(t)) out.add(t);
+        for (Track t : d.tracks(false)) if (d.isCached(t)) out.add(t);
         return out;
     }
 

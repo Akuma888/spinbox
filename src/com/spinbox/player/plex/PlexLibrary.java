@@ -533,19 +533,31 @@ public final class PlexLibrary {
         return h;
     }
 
+    public java.util.Map<String, String> streamHeaders(String slot) {
+        java.util.Map<String, String> h = streamHeaders();
+        h.put("X-Plex-Client-Identifier", plex.clientId + slot);
+        return h;
+    }
+
     /** The original file, as stored on the server. */
     public String directUrl(Track t) {
         return t.partKey == null ? null : uri + t.partKey;
     }
 
     /** Server-side conversion to MP3 at kbps (for files Android can't decode, or to save data). */
-    public String transcodeUrl(Track t, int kbps) {
+    public String transcodeUrl(Track t, int kbps) { return transcodeUrl(t, kbps, ""); }
+
+    /**
+     * The server runs one conversion per client and drops the old one when a new one starts, so anything
+     * that runs alongside playback (downloads, the next game clip) needs a slot of its own, e.g. "-keep1".
+     */
+    public String transcodeUrl(Track t, int kbps, String slot) {
         return uri + "/music/:/transcode/universal/start.mp3?path=" + Uri.encode("/library/metadata/" + t.ratingKey)
                 + "&mediaIndex=0&partIndex=0&protocol=http&directPlay=0&directStream=0&musicBitrate=" + kbps
                 // The transcoder redirects, and Android's player drops custom headers on redirects (403),
                 // so this one URL carries the client identity + token as query parameters.
                 + "&X-Plex-Product=" + Uri.encode(Plex.PRODUCT) + "&X-Plex-Platform=Android"
-                + "&X-Plex-Client-Identifier=" + Uri.encode(plex.clientId) + "&X-Plex-Token=" + Uri.encode(token)
+                + "&X-Plex-Client-Identifier=" + Uri.encode(plex.clientId + slot) + "&X-Plex-Token=" + Uri.encode(token)
                 + "&session=" + java.util.UUID.randomUUID();
     }
 
@@ -553,8 +565,8 @@ public final class PlexLibrary {
      * A game clip: an MP3 the server starts making offsetSec into the song, so the sound begins
      * right away instead of after seeking through the original file.
      */
-    public String clipUrl(Track t, int offsetSec, int kbps) {
-        return transcodeUrl(t, kbps) + "&offset=" + offsetSec;
+    public String clipUrl(Track t, int offsetSec, int kbps, int slot) {
+        return transcodeUrl(t, kbps, "-clip" + slot) + "&offset=" + offsetSec;
     }
 
     /** Album art, resized by the server to about px square. */
