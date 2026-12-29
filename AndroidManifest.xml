@@ -3,8 +3,8 @@
      M0 = wheel prototype with a fake library. Built by: tools/build_app.ps1 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.spinbox.player"
-    android:versionCode="21"
-    android:versionName="0.13.0">
+    android:versionCode="23"
+    android:versionName="0.14.1">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -30,11 +30,31 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- "Play ... on Spinbox" -->
+            <intent-filter>
+                <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
         <!-- Background playback: keeps music going with a media notification -->
         <service
             android:name="com.spinbox.player.play.PlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <!-- Android Auto: menus and playback (CarService only answers apps on its list) -->
+        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
+        <service
+            android:name="com.spinbox.player.play.CarService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+        <!-- Album covers for the car: not exported, access is granted per app -->
+        <provider
+            android:name="com.spinbox.player.play.ArtProvider"
+            android:authorities="com.spinbox.player.art"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

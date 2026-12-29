@@ -2,7 +2,7 @@
 
 An original click wheel music player for Plex, for the phone and tablet. The full plan is in [PLAN.md](PLAN.md).
 
-**Current state: v0.13.0**
+**Current state: v0.14.1**
 - **Offline (M6):** hold Select on an album, playlist or song and choose Download, or use the Downloads menu.
   - Auto-Cache keeps what you play.
   - Offline Only plays just what's on the phone.
@@ -16,6 +16,10 @@ An original click wheel music player for Plex, for the phone and tablet. The ful
   - Songs played in album order keep the album's own balance. It only turns songs down, never up.
   - Settings shows NO DATA if the server hasn't analyzed the music.
 - **Streaming:** the playing song downloads first and the next one after it. If data runs low, playback refills once instead of stuttering.
+- **Android Auto:** Home, Playlists, Artists and Albums on the car screen, with covers, Up Next, shuffle and repeat. The phone app doesn't need to be open.
+  - Voice: "Play ... on Spinbox" with an artist, song, "song by artist" or playlist. It answers within the Assistant's 10-second limit and copes with misheard names.
+  - One-time setup: Android Auto settings, tap Version 10 times, then Developer settings, Unknown sources.
+  - Only Android Auto and Google Assistant may browse (the list is in `CarService`); covers go through `ArtProvider`, so the Plex token stays in the app.
 - **Search** covers every matching artist, album and song title, best matches first.
 - **Plex sees your listening:** what's playing shows in the Plex dashboard, plays are counted, and star ratings sync.
 - **Shuffle Songs** covers the whole library through a server play queue.

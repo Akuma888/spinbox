@@ -21,6 +21,19 @@ public final class MainActivity extends Activity {
         setContentView(view);
         view.requestFocus();
         hideBars();
+        if (state == null) voice(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(android.content.Intent i) {
+        super.onNewIntent(i);
+        voice(i);
+    }
+
+    /** "Play ... on Spinbox" from the Assistant. */
+    private void voice(android.content.Intent i) {
+        if (i != null && "android.media.action.MEDIA_PLAY_FROM_SEARCH".equals(i.getAction()))
+            view.ctl.player.car.search(i.getStringExtra(android.app.SearchManager.QUERY), i.getExtras());
     }
 
     @Override

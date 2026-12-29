@@ -88,7 +88,15 @@ public final class Player {
         if (wifi != null) wifi.setReferenceCounted(false);
         session = new MediaSession(ctx, "Spinbox");
         session.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { resume(); }
+            @Override public void onPlay() { car.anything(); }
+            @Override public void onPlayFromMediaId(String id, android.os.Bundle x) { car.play(id); }
+            @Override public void onPlayFromSearch(String q, android.os.Bundle x) { car.search(q, x); }
+            @Override public void onSkipToQueueItem(long id) { jumpTo((int) id); }
+            @Override public void onCustomAction(String a, android.os.Bundle x) {
+                if (a.equals("shuffle")) setShuffle(!shuffle);
+                else if (a.equals("repeat")) setRepeat((repeat + 1) % 3);
+                save();
+            }
             @Override public void onPause() { pause(); }
             @Override public void onSkipToNext() { next(); }
             @Override public void onSkipToPrevious() { prev(); }
@@ -103,11 +111,22 @@ public final class Player {
         if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(noisy, f, Context.RECEIVER_EXPORTED);
         else ctx.registerReceiver(noisy, f);
         initVolume();
+        // Settings and the Plex connection load here, not with the screen: the car can start us on its own.
+        android.content.SharedPreferences prefs = ctx.getSharedPreferences("spinbox", Context.MODE_PRIVATE);
+        leveling = prefs.getBoolean("leveling", true);
+        wifiKbps = prefs.getInt("wifiKbps", 0);
+        cellKbps = prefs.getInt("cellKbps", 192);
+        offlineOnly = prefs.getBoolean("offlineOnly", false);
+        downloads.autoCap = prefs.getInt("autoCacheGb", 0) * (1L << 30);
+        downloads.cellularOk = prefs.getBoolean("dlCell", false);
+        libs = com.spinbox.player.plex.PlexLink.get(ctx)::library;
+        downloads.setLibrarySource(libs);
+        car = new CarMenu(ctx, this);
         restore();
     }
 
-    /** Where to get the Plex library (and so stream URLs) from. */
-    public void setLibrarySource(Supplier<PlexLibrary> libs) { this.libs = libs; }
+    /** Android Auto's menus and voice requests. */
+    public final CarMenu car;
 
     // ---------------------------------------------------------------- queue info
 
@@ -243,6 +262,23 @@ public final class Player {
         pqId = q.id;
         pqDone = q.total > 0 && q.items.size() >= q.total;
         feedIfNeeded();
+    }
+
+    private int playSeq;
+
+    /** Changes whenever something new is played. */
+    int playSeq() { return playSeq; }
+
+    /** Add a server queue after what's playing, unless something else was played since. */
+    void extend(PlexLibrary.Queue q, int seq) {
+        if (seq != playSeq || !hasQueue() || q.items.isEmpty()) return;
+        queue.addAll(q.items);
+        original.addAll(q.items);
+        pqId = q.id;
+        pqDone = q.id <= 0 || q.total > 0 && q.items.size() >= q.total;
+        if (nxt == null && !nextWaiting && cur != null && curPrepared) prepareNext();
+        changed();
+        save();
     }
 
     private void feedIfNeeded() {
@@ -461,7 +497,7 @@ public final class Player {
     private final Levels levels;
     private final ExecutorService levelBg = Executors.newSingleThreadExecutor();
     private float curLevel = 1;
-    private boolean levelsPrimed;
+    private boolean levelsPrimed, carWarmed;
 
     /** "ON", "OFF", or "NO DATA" when the server hasn't analyzed the music. */
     public String levelingLabel() { return !leveling ? "OFF" : levels.noData() ? "NO DATA" : "ON"; }
@@ -546,6 +582,7 @@ public final class Player {
 
     public void play(List<Track> list, int start) {
         if (list.isEmpty()) return;
+        playSeq++;
         lib = libs == null ? null : libs.get();
         pqId = 0;
         pqDone = false;
@@ -674,6 +711,7 @@ public final class Player {
 
     /** The UI's heartbeat: once Plex is reachable, look up levels for the restored queue. */
     public void update(long now) {
+        if (!carWarmed && libs != null && libs.get() != null) { carWarmed = true; car.warm(); }
         if (levelsPrimed || !hasQueue() || libs == null || libs.get() == null) return;
         levelsPrimed = true;
         loadLevels();
@@ -958,7 +996,7 @@ public final class Player {
     // One song downloads at a time: the next waits until the playing one is all here. If the download falls
     // behind the music, playback holds until a few seconds are ready, instead of stuttering on every scrap.
 
-    private static final float LOW_S = 1, READY_S = 5;
+    private static final float LOW_S = 1, READY_S = 5, START_S = 2.5f;
     private boolean nextWaiting, holding;
     private PowerManager.WakeLock holdLock;
 
@@ -976,7 +1014,7 @@ public final class Player {
     }
 
     private void startCur() {
-        if (ahead() < READY_S) {
+        if (ahead() < needed()) {
             hold();
             return;
         }
@@ -984,6 +1022,9 @@ public final class Player {
         try { cur.start(); } catch (IllegalStateException ignored) {}
         watch();
     }
+
+    /** Less at the start of a song (it should start promptly), more after running dry. */
+    private float needed() { return position() < 1000 ? START_S : READY_S; }
 
     private void hold() {
         holding = true;
@@ -1011,7 +1052,7 @@ public final class Player {
             if (cur == null || !curPrepared) return;
             float s = ahead();
             if (holding) {
-                if (s >= READY_S) { startCur(); changed(); return; }
+                if (s >= needed()) { startCur(); changed(); return; }
             } else if (playWhenReady && s < LOW_S) {
                 try { cur.pause(); } catch (IllegalStateException ignored) {}
                 android.util.Log.i("Spinbox", "buffer low at " + position() / 1000 + " s: refilling");
@@ -1121,6 +1162,7 @@ public final class Player {
         Track t = current();
         if (t == null) return;
         MediaMetadata.Builder b = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, t.ratingKey)
                 .putString(MediaMetadata.METADATA_KEY_TITLE, t.title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, t.artist)
                 .putString(MediaMetadata.METADATA_KEY_ALBUM, t.album)
@@ -1130,23 +1172,93 @@ public final class Player {
     }
 
     private void updateState() {
-        int st = !hasQueue() ? PlaybackState.STATE_STOPPED
+        int st = loading && !playWhenReady ? PlaybackState.STATE_BUFFERING
+                : !hasQueue() ? PlaybackState.STATE_STOPPED
                 : isBuffering() ? PlaybackState.STATE_BUFFERING
                 : playWhenReady ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
-        session.setPlaybackState(new PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+        PlaybackState.Builder b = new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY_FROM_MEDIA_ID | PlaybackState.ACTION_PLAY_FROM_SEARCH
+                        | PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM | PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                         | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
                         | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP)
-                .setState(st, position(), st == PlaybackState.STATE_PLAYING ? 1f : 0f, SystemClock.elapsedRealtime())
-                .build());
+                .setState(st, position(), st == PlaybackState.STATE_PLAYING ? 1f : 0f, SystemClock.elapsedRealtime());
+        if (hasQueue()) {
+            b.setActiveQueueItemId(index);
+            button(b, "shuffle", shuffle ? "Shuffle is on" : "Shuffle is off", shuffle ? "car_shuffle_on" : "car_shuffle");
+            button(b, "repeat", repeat == REPEAT_ONE ? "Repeating this song" : repeat == REPEAT_ALL ? "Repeating all" : "Repeat is off",
+                    repeat == REPEAT_ONE ? "car_repeat_one" : repeat == REPEAT_ALL ? "car_repeat_on" : "car_repeat");
+        }
+        session.setPlaybackState(b.build());
     }
 
+    private void button(PlaybackState.Builder b, String action, String label, String icon) {
+        int id = ctx.getResources().getIdentifier(icon, "drawable", ctx.getPackageName());
+        if (id != 0) b.addCustomAction(new PlaybackState.CustomAction.Builder(action, label, id).build());
+    }
+
+    // ---------------------------------------------------------------- for the car
+
+    private boolean loading;
+    private String queueKey = "";
+
+    boolean isLoading() { return loading; }
+
+    /** A car or voice request is fetching its songs: go foreground now, while we're allowed to. */
+    void beginLoad() {
+        loading = true;
+        updateState();
+        if (service != null) service.refresh();
+        else try { ctx.startForegroundService(new Intent(ctx, PlaybackService.class)); } catch (Exception ignored) {}
+    }
+
+    void endLoad(String error) {
+        loading = false;
+        if (error != null) showError(error);
+        else updateState();
+        if (service != null) service.refresh();
+    }
+
+    /** Words for the car's screen; leaves music that's already playing alone. */
+    void showError(String words) {
+        if (playWhenReady) return;
+        session.setPlaybackState(new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PLAY_FROM_MEDIA_ID | PlaybackState.ACTION_PLAY_FROM_SEARCH)
+                .setState(PlaybackState.STATE_ERROR, 0, 0f, SystemClock.elapsedRealtime())
+                .setErrorMessage(words).build());
+    }
+
+    /** The car connected: show what's ready to play. */
+    void publish() {
+        if (lib == null) lib = libs.get();
+        updateState();
+        if (!hasQueue()) return;
+        if (!session.isActive()) session.setActive(true);
+        loadArt();
+        publishQueue();
+        loadLevels();
+    }
+
+    /** The songs around the current one, for the car's Up Next list. */
+    private void publishQueue() {
+        String k = System.identityHashCode(queue) + ":" + queue.size() + ":" + index;
+        if (k.equals(queueKey)) return;
+        queueKey = k;
+        List<MediaSession.QueueItem> q = new ArrayList<>();
+        for (int i = Math.max(0, index - 10); i < Math.min(queue.size(), index + 50); i++) {
+            Track t = queue.get(i);
+            q.add(new MediaSession.QueueItem(new android.media.MediaDescription.Builder().setMediaId(t.ratingKey)
+                    .setTitle(t.title).setSubtitle(t.artist).setIconUri(ArtProvider.uri(t.thumb)).build(), i));
+        }
+        session.setQueueTitle("Up Next");
+        session.setQueue(q);
+    }
     private void changed() {
         updateState();
         if (hasQueue()) {
             if (!session.isActive()) session.setActive(true);
             updateMetadata();
         }
+        publishQueue();
         if (wifi != null) {
             if (playWhenReady && !wifi.isHeld()) wifi.acquire();
             else if (!playWhenReady && wifi.isHeld()) wifi.release();

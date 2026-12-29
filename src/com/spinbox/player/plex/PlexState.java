@@ -23,7 +23,7 @@ public final class PlexState {
         libraryTitle = prefs.getString("plexLibTitle", null);
     }
 
-    private void load() {
+    private synchronized void load() {
         if (loaded) return;
         accountToken = tokens.get("account");
         serverToken = tokens.get("server");

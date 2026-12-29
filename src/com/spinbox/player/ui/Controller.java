@@ -17,7 +17,6 @@ import com.spinbox.player.plex.Plex;
 import com.spinbox.player.plex.PlexHttp;
 import com.spinbox.player.plex.PlexLibrary;
 import com.spinbox.player.plex.PlexState;
-import com.spinbox.player.plex.TokenStore;
 
 import java.util.HashSet;
 
@@ -48,6 +47,7 @@ public final class Controller {
 
     public final Handler main = new Handler(Looper.getMainLooper());
     public final ExecutorService io = Executors.newCachedThreadPool();
+    private final com.spinbox.player.plex.PlexLink link;
     public final Plex plex;
     public final PlexState plexState;
 
@@ -71,30 +71,23 @@ public final class Controller {
         this.act = act;
         this.view = view;
         player = Player.get(act);
-        player.setLibrarySource(this::library);
         downloads = com.spinbox.player.play.Downloads.get(act);
-        downloads.setLibrarySource(this::library);
         haptics = new Haptics(act, view);
         sound = new ClickSound(act);
         String vn = "?";
         try { vn = act.getPackageManager().getPackageInfo(act.getPackageName(), 0).versionName; } catch (Exception ignored) {}
         versionName = vn;
         prefs = act.getSharedPreferences("spinbox", Context.MODE_PRIVATE);
-        plex = new Plex(prefs, vn);
-        plexState = new PlexState(prefs, new TokenStore(prefs));
+        link = com.spinbox.player.plex.PlexLink.get(act);
+        plex = link.plex;
+        plexState = link.state;
         theme = Theme.ALL[Math.max(0, Math.min(Theme.ALL.length - 1, prefs.getInt("theme", 0)))];
         haptics.level = prefs.getInt("haptics", Haptics.STRONG);
         clickOn = prefs.getBoolean("click", !haptics.hasMotor());
         accel = prefs.getBoolean("accel", true);
         gameSounds = prefs.getBoolean("gameSounds", true);
         colorArt = prefs.getBoolean("colorArt", true);
-        player.leveling = prefs.getBoolean("leveling", true);
-        player.wifiKbps = prefs.getInt("wifiKbps", 0);
-        player.cellKbps = prefs.getInt("cellKbps", 192);
         autoCacheGb = prefs.getInt("autoCacheGb", 0);
-        downloads.autoCap = autoCacheGb * (1L << 30);
-        downloads.cellularOk = prefs.getBoolean("dlCell", false);
-        player.offlineOnly = prefs.getBoolean("offlineOnly", false);
         awakeMode = prefs.getInt("awakeMode2", 3);
         ticksPerTurn = prefs.getInt("tpt", 24);
         stack.add(new Menus.MainMenu(this));
@@ -321,35 +314,8 @@ public final class Controller {
 
     // ---- the Plex library ----
 
-    private PlexLibrary lib;
-    private String libId;
-
     /** The selected music library, or null if not signed in / no library chosen. */
-    public PlexLibrary library() {
-        if (!plexState.hasLibrary()) return null;
-        String id = plexState.serverId + "|" + plexState.libraryKey + "|" + plexState.serverToken().hashCode();
-        if (lib == null || !id.equals(libId)) {
-            libId = id;
-            String serverId = plexState.serverId, account = plexState.accountToken();
-            lib = new PlexLibrary(plex, plexState.serverUri, plexState.serverToken(), plexState.libraryKey,
-                    serverId, () -> reconnectBlocking(serverId, account));
-        }
-        return lib;
-    }
-
-    /** Background thread: re-race the server's connections after a network failure. */
-    private String reconnectBlocking(String serverId, String account) {
-        try {
-            for (Plex.Server s : plex.servers(account)) {
-                if (!s.machineId.equals(serverId)) continue;
-                Plex.Conn c = plex.pick(s, io);
-                if (c == null) return null;
-                main.post(() -> plexState.setConnection(c));
-                return c.uri;
-            }
-        } catch (IOException ignored) {}
-        return null;
-    }
+    public PlexLibrary library() { return link.library(); }
 
     // ---- album art ----
 

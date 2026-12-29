@@ -286,6 +286,7 @@ public final class PlexLibrary {
             Artist p = new Artist();
             p.ratingKey = m.optString("ratingKey");
             p.title = m.optString("title", "?");
+            p.thumb = m.optString("composite", m.optString("thumb", null));
             out.add(p);
         }
         return out;
@@ -352,6 +353,27 @@ public final class PlexLibrary {
         }
     }
 
+    /** Plex's quick search alone: forgiving about punctuation, usually the fastest way to a likely answer. */
+    public List<Hit> quickSearch(String text) throws IOException {
+        List<Hit> out = new ArrayList<>();
+        java.util.Map<String, Hit> seen = new java.util.HashMap<>();
+        JSONArray hubs = get("/hubs/search?query=" + Uri.encode(text) + "&sectionId=" + section + "&limit=15").optJSONArray("Hub");
+        for (int i = 0; hubs != null && i < hubs.length(); i++) {
+            JSONObject h = hubs.optJSONObject(i);
+            String kind = h.optString("type");
+            if (kind.equals("artist") || kind.equals("album") || kind.equals("track")) addHits(out, seen, kind, metadata(h));
+        }
+        return out;
+    }
+
+    /** Titles of one kind containing the text, optionally only by one artist. */
+    public List<Hit> titled(String kind, String text, int n, String artistKey) throws IOException {
+        int type = kind.equals("artist") ? ARTIST : kind.equals("album") ? ALBUM : TRACK;
+        List<Hit> out = new ArrayList<>();
+        addHits(out, new java.util.HashMap<>(), kind, metadata(get(paging("/library/sections/" + section + "/all?type=" + type
+                + "&title=" + Uri.encode(text) + (artistKey == null ? "" : "&artist.id=" + artistKey), 0, n))));
+        return out;
+    }
     private void addHits(List<Hit> into, java.util.Map<String, Hit> seen, String kind, JSONArray a) {
         for (int j = 0; j < a.length(); j++) {
             JSONObject m = a.optJSONObject(j);
@@ -369,14 +391,14 @@ public final class PlexLibrary {
     }
 
     /** Lower case, accents off, a leading "the " dropped: how titles are compared for ranking. */
-    private static String fold(String s) {
+    public static String fold(String s) {
         if (s == null) return "";
         String n = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "")
                 .toLowerCase(java.util.Locale.ROOT).trim();
         return n.startsWith("the ") ? n.substring(4) : n;
     }
 
-    private static int rank(Hit h, String needle) {
+    public static int rank(Hit h, String needle) {
         String title = h.item instanceof Artist ? ((Artist) h.item).title
                 : h.item instanceof Album ? ((Album) h.item).title : ((Track) h.item).title;
         String t = fold(title);

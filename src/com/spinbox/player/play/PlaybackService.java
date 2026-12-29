@@ -42,7 +42,7 @@ public final class PlaybackService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         // Must go foreground promptly after startForegroundService.
-        if (p.hasQueue()) goForeground(build());
+        goForeground(build());
         String a = intent == null ? null : intent.getAction();
         if (ACT_TOGGLE.equals(a)) p.toggle();
         else if (ACT_NEXT.equals(a)) p.next();
@@ -53,13 +53,18 @@ public final class PlaybackService extends Service {
     }
 
     private void goForeground(Notification n) {
-        if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-        else startForeground(ID, n);
-        foreground = true;
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            else startForeground(ID, n);
+            foreground = true;
+        } catch (IllegalStateException e) { // not allowed from the background right now: keep playing anyway
+            nm.notify(ID, n);
+        }
     }
 
     /** Called by the Player whenever something changes. */
     void refresh() {
+        if (p.isLoading() && !p.isPlaying()) { goForeground(build()); return; }
         if (!p.hasQueue()) {
             stopForeground(STOP_FOREGROUND_REMOVE);
             foreground = false;
@@ -91,7 +96,7 @@ public final class PlaybackService extends Service {
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(playing ? android.R.drawable.ic_media_play : android.R.drawable.ic_media_pause)
                 .setContentTitle(t == null ? "Spinbox" : t.title)
-                .setContentText(t == null ? "" : t.artist)
+                .setContentText(t == null ? "Loading" : t.artist)
                 .setSubText(t == null ? null : t.album)
                 .setLargeIcon(p.art())
                 .setContentIntent(open)
